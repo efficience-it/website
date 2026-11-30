@@ -1,7 +1,7 @@
 ---
 title: "Concrètement, c'est quoi FrankenPHP ?"
 date: "2024-02-29"
-updatedAt: "2026-11-09"
+updatedAt: "2026-11-30"
 author: "Louis-Arnaud Catoire"
 category: "PHP"
 excerpt: "PHP reste pertinent malgré sa réputation vieillissante, avec des frameworks comme Laravel, Symfony et WordPress qui gardent le langage essentiel."
@@ -15,105 +15,265 @@ faq:
   - question: "FrankenPHP fonctionne-t-il avec Symfony et Laravel ?"
     answer: "Oui, FrankenPHP est compatible avec tous les frameworks PHP. Symfony le supporte officiellement via le composant Runtime. Laravel fonctionne également avec FrankenPHP grâce à Laravel Octane. La configuration est minimale : une seule ligne dans le Dockerfile suffit."
 ---
-
+ 
 PHP propulse encore aujourd'hui une part considérable du web, porté par des frameworks matures comme Symfony, Laravel et des CMS comme WordPress ou Drupal. Pourtant, son modèle d'exécution historique souffre d'une limitation fondamentale : chaque requête HTTP déclenche un cycle complet d'initialisation, d'exécution et de destruction. FrankenPHP propose de résoudre ce problème structurel en repensant la manière dont PHP s'exécute côté serveur.
-
+ 
 ## Le coût réel du modèle share nothing
-
+ 
 Pour comprendre ce que FrankenPHP apporte, il faut d'abord mesurer ce que l'architecture classique coûte. Avec PHP-FPM derrière Nginx ou Apache, chaque requête HTTP suit un cycle invariable :
-
+ 
 1. Le serveur web reçoit la requête et la transmet à PHP-FPM via le protocole FastCGI
 2. PHP-FPM alloue un worker, charge l'intégralité du framework, exécute le code applicatif
 3. La réponse est retournée, l'état de la requête est réinitialisé, les variables et objets sont libérés
-
 Ce modèle share nothing garantit une isolation totale entre les requêtes. Un bug, une fuite mémoire ou une exception non rattrapée n'affecte jamais la requête suivante. Cette robustesse a fait ses preuves pendant deux décennies. Mais elle a une contrepartie.
-
+ 
 Sur une application Symfony typique, le bootstrap représente entre 30 et 60 % du temps de traitement d'une requête : lecture des fichiers de configuration, construction du conteneur d'injection de dépendances, compilation des routes, initialisation des listeners. OPcache atténue le coût en mettant en cache le bytecode compilé, mais l'instanciation des objets et l'assemblage du graphe de services restent incompressibles à chaque requête.
-
+ 
 À cette charge computationnelle s'ajoute une complexité opérationnelle. L'architecture de production classique requiert la coordination de plusieurs services : Nginx ou Apache en reverse proxy, PHP-FPM pour l'exécution, Certbot ou un autre outil pour la gestion des certificats TLS, parfois Varnish pour le cache HTTP. Les stratégies de mise en cache sont abordées en détail dans notre guide sur [la mise en cache appliquée aux applications PHP](/article/tout-savoir-sur-la-mise-en-cache-tips). Chaque service apporte son fichier de configuration, ses logs, ses mécanismes de reload et ses propres modes de défaillance. Cette recherche de simplicité d'exécution rejoint le débat entre [WASM et container côté serveur](/article/wasm-ou-container-que-choisir-en-2026).
-
+ 
 ## FrankenPHP : un serveur d'application natif pour PHP
-
+ 
 FrankenPHP est un serveur d'application écrit en Go, bâti sur [Caddy](https://caddyserver.com/), qui embarque directement l'interpréteur PHP dans son processus. Il ne s'agit pas d'un simple wrapper autour de PHP-FPM : FrankenPHP utilise CGO pour lier le runtime Go au code C de la Zend Engine, la machine virtuelle de PHP. Cette approche permet au serveur web et à l'interpréteur de coexister dans le même espace mémoire, sans communication inter-processus ni protocole intermédiaire.
-
+ 
 Le résultat concret : un unique binaire capable de servir une application PHP avec support natif de HTTP/1.1, HTTP/2 et HTTP/3, génération automatique de certificats TLS via Let's Encrypt ou ZeroSSL, et support du temps réel via le protocole Mercure. Cette simplification du runtime est un atout pour l'[hébergement Symfony](/hebergement-symfony) : un seul processus remplace toute une stack de services à configurer et maintenir. FrankenPHP peut déployer nativement Symfony, Laravel, API Platform, WordPress, Drupal ou toute application PHP standard. Combiné avec [Docker en production](/article/pourquoi-docker-est-indispensable-en-production-aujourdhui), le binaire unique simplifie considérablement l'orchestration des conteneurs.
-
+ 
 ## Architecture interne et choix techniques
-
+ 
 ### L'intégration Go-PHP via CGO
-
+ 
 Le choix de Go comme langage hôte n'est pas anodin. Go offre un modèle de concurrence par goroutines particulièrement adapté à la gestion de connexions HTTP massives, un garbage collector à faible latence, et la capacité de produire des binaires statiques sans dépendances système. L'interpréteur PHP, écrit en C, s'intègre via CGO qui permet les appels bidirectionnels entre Go et C.
-
+ 
 Chaque requête PHP est traitée dans une goroutine Go dédiée. FrankenPHP nécessite une version ZTS (Zend Thread Safety) de PHP pour garantir la sécurité des accès concurrents à l'interpréteur. Le scheduler de Go gère l'ordonnancement de ces goroutines sur les threads système disponibles, ce qui permet de traiter un grand nombre de requêtes concurrentes avec une empreinte mémoire maîtrisée. Cette architecture élimine le surcoût du protocole FastCGI et les context switches entre les processus Nginx et PHP-FPM.
-
+ 
 ### Caddy comme fondation
-
+ 
 En s'appuyant sur Caddy plutôt que de réécrire un serveur HTTP, FrankenPHP hérite d'une stack réseau éprouvée : gestion automatique des certificats TLS avec renouvellement transparent, support OCSP stapling, négociation ALPN pour HTTP/2 et HTTP/3 sur QUIC. La configuration de Caddy via Caddyfile reste disponible pour les cas avancés (rate limiting, redirections, headers de sécurité).
-
+ 
 ## Le mode worker : rupture avec le modèle share nothing
-
+ 
 Le mode worker constitue l'apport le plus significatif de FrankenPHP. Dans ce mode, l'application PHP est initialisée une seule fois au démarrage du serveur. Le conteneur de services Symfony ou Laravel, les routes compilées, les fichiers de configuration, les metadata Doctrine restent chargés en mémoire et sont réutilisés pour chaque requête entrante.
-
+ 
 Le gain mesuré est substantiel. Les benchmarks montrent des temps de réponse divisés par trois à cinq par rapport à PHP-FPM sur des applications Symfony ou Laravel. Sur une API REST typique, le temps de traitement passe de 15-20 ms à 3-5 ms par requête, le bootstrap n'étant exécuté qu'une seule fois.
-
-FrankenPHP s'intègre particulièrement bien avec Symfony, un framework dont [les atouts pour les projets web](/article/pourquoi-choisir-symfony-pour-vos-projets) se combinent naturellement avec les gains de performance du mode worker. Pour activer le mode worker avec Symfony, l'intégration passe par le [composant Runtime](https://symfony.com/doc/current/components/runtime.html) :
-
+ 
+FrankenPHP s'intègre particulièrement bien avec Symfony, un framework dont [les atouts pour les projets web](/article/pourquoi-choisir-symfony-pour-vos-projets) se combinent naturellement avec les gains de performance du mode worker. Pour activer le mode worker avec Symfony, l'intégration passe par le [composant Runtime](https://symfony.com/doc/current/components/runtime.html). Depuis Symfony 7.4, il détecte FrankenPHP et active le mode worker sans paquet supplémentaire. Pour les versions antérieures, il faut installer le runtime dédié :
+ 
 ```bash
 composer require runtime/frankenphp-symfony
 ```
-
+ 
 ```
 APP_RUNTIME=Runtime\FrankenPhpSymfony\Runtime
 ```
-
+ 
 Symfony Runtime orchestre le cycle de vie du worker et s'assure que les services stateful sont correctement réinitialisés entre les requêtes. Ce point est critique : en mode worker, un service qui conserve un état (une connexion base de données, un compteur, un cache local) persiste entre les requêtes. Les fuites mémoire, négligeables en mode share nothing, deviennent un problème de premier ordre. Il faut auditer les services applicatifs et s'assurer qu'aucun état indésirable ne traverse les frontières de requête.
-
+ 
 ### Early Hints : optimisation du rendu navigateur
-
+ 
 Le support natif des Early Hints (code HTTP 103) permet au serveur d'envoyer des indications de préchargement au navigateur avant même que la réponse principale ne soit prête. Pendant que PHP génère le HTML, le navigateur télécharge déjà les feuilles de style et les scripts JavaScript. Sur des pages nécessitant un traitement serveur conséquent, le temps de chargement perçu diminue sensiblement.
-
+ 
 ```php
 $response = new Response();
 $response->headers->set('Link', '</style.css>; rel=preload; as=style');
 $this->sendEarlyHints($response);
 ```
-
+ 
 ## Stratégie de migration depuis PHP-FPM
-
+ 
 ### Évaluer la pertinence
-
+ 
 FrankenPHP n'est pas systématiquement le bon choix. Pour une application en maintenance avec peu de trafic, l'architecture PHP-FPM éprouvée reste parfaitement adaptée. FrankenPHP prend tout son sens dans trois contextes : les applications à fort trafic où le gain de performance du mode worker justifie l'investissement, les nouveaux projets où la simplification de la stack réduit le time-to-production, et les architectures conteneurisées où le binaire unique simplifie l'orchestration Kubernetes.
-
+ 
 ### Procéder par étapes
-
+ 
 La migration recommandée suit une progression prudente. La première étape consiste à déployer FrankenPHP en mode classique (sans worker) comme remplacement direct de Nginx + PHP-FPM. Ce mode est fonctionnellement équivalent et permet de valider la compatibilité de l'application sans risque. Le Dockerfile se résume à l'essentiel :
-
+ 
 ```dockerfile
 FROM dunglas/frankenphp:latest
-
+ 
 COPY . /app
-
+ 
 ENTRYPOINT ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
 ```
-
+ 
 La deuxième étape active le mode worker sur un environnement de staging. Cette phase exige un travail d'audit des services applicatifs pour identifier ceux qui conservent un état entre les requêtes. Les ORM, les systèmes de cache, les connexions aux services externes doivent être vérifiés.
-
+ 
 La troisième étape est le déploiement en production avec monitoring renforcé. Pour les équipes qui envisagent une [architecture micro-services ou monolithe modulaire](/article/quelle-architecture-de-projet-choisir-entre-micro-service-ou-monolithe-modulaire), FrankenPHP simplifie le déploiement dans les deux cas. Les images Docker officielles de FrankenPHP supportent les health checks natifs de Caddy, le graceful shutdown pour les rolling updates Kubernetes, et la configuration par variables d'environnement.
-
+ 
 ### Considérations de production
-
+ 
 En production, plusieurs points méritent une attention particulière. La gestion mémoire en mode worker nécessite un monitoring des workers avec redémarrage périodique pour prévenir les fuites. Le debugging avec Xdebug reste supporté nativement, mais le comportement diffère en mode worker puisque le contexte persiste. Les extensions PHP compilées en C restent compatibles, FrankenPHP exécutant la même Zend Engine que PHP-FPM. Enfin, la configuration de Caddy offre une granularité suffisante pour les besoins de production (rate limiting, WAF, observabilité via les access logs structurés).
-
+ 
+## Migrer pas à pas de Nginx + PHP-FPM à FrankenPHP
+ 
+La stratégie ci-dessus fixe le cap. Voici maintenant la recette complète pour un serveur Debian ou Ubuntu sans conteneur, où Nginx et PHP-FPM servent une application Symfony. Si votre application tourne déjà en conteneurs, l'image officielle reste la voie la plus directe, comme nous le détaillons dans notre article sur [Docker pour fiabiliser la production](/article/pourquoi-docker-est-indispensable-en-production-aujourdhui).
+ 
+Chaque commande a été exécutée le 30 novembre 2026 sur Ubuntu 26.04.1 LTS (WSL2 avec systemd), avec Nginx 1.28.3, PHP-FPM 8.5.4, FrankenPHP 1.14.0 (Caddy 2.11.9, PHP 8.5.13 ZTS) et Symfony 8.1.13. Le guide officiel de [migration depuis Nginx et PHP-FPM](https://frankenphp.dev/docs/migrate/) complète utilement cette recette.
+ 
+### Point de départ et prérequis
+ 
+L'application est installée dans `/var/www/app`, le dossier `var/` appartient au groupe `www-data`, et Nginx transmet les requêtes à PHP-FPM par le socket `/run/php/php8.5-fpm.sock`. Si votre Nginx joue aussi le rôle de reverse proxy devant d'autres services, relisez notre analyse [Traefik ou Nginx en production](/article/traefik-ou-nginx-en-production) avant de le retirer.
+ 
+Avant de toucher à quoi que ce soit, faites l'inventaire de ce que la stack actuelle configure en dehors du code :
+ 
+- les extensions chargées (`php -m`) ;
+- les valeurs modifiées dans `/etc/php/8.5/fpm/php.ini` (`memory_limit`, `upload_max_filesize`…) ;
+- les variables d'environnement passées par le pool PHP-FPM (`env[...]`) ou par Nginx (`fastcgi_param`) ;
+- les en-têtes ajoutés par Nginx (`add_header`).
+Ces quatre points ne sont pas repris automatiquement par FrankenPHP.
+ 
+### Installer FrankenPHP
+ 
+```bash
+curl https://frankenphp.dev/install.sh | sh
+frankenphp version
+```
+ 
+Sur Debian et Ubuntu, le script installe le paquet deb officiel. Le binaire arrive dans `/usr/bin/frankenphp`, avec un PHP ZTS séparé (paquets `php-zts-*`), un Caddyfile dans `/etc/frankenphp/Caddyfile`, un `php.ini` dans `/etc/php-zts/php.ini` et un service systemd `frankenphp` déjà activé. Ce service tente aussitôt d'écouter le port 80, occupé par Nginx, et redémarre en boucle. Arrêtez-le le temps de préparer la configuration :
+ 
+```bash
+sudo systemctl stop frankenphp
+```
+ 
+Installez ensuite les extensions manquantes. Dans notre test, `intl` n'était pas fourni par défaut :
+ 
+```bash
+sudo apt install -y php-zts-intl
+```
+ 
+### Écrire le Caddyfile
+ 
+Le bloc `server` de Nginx se traduit en quelques lignes. `root` reste `root`, `php_server` remplace à la fois `try_files` et le bloc `fastcgi_pass`, `header` remplace `add_header`, et les directives `ssl_certificate` disparaissent : Caddy gère seul les certificats. Commencez sur un port de test, sans couper Nginx :
+ 
+```caddyfile
+{
+	frankenphp
+}
+ 
+:8080 {
+	root /var/www/app/public
+	encode zstd br gzip
+	php_server
+}
+```
+ 
+Le service tourne sous l'utilisateur `frankenphp`, qui doit pouvoir écrire dans `var/` :
+ 
+```bash
+sudo usermod -aG www-data frankenphp
+sudo frankenphp validate --config /etc/frankenphp/Caddyfile
+sudo systemctl start frankenphp
+curl -s http://localhost/ ; curl -si http://localhost:8080/
+```
+ 
+Les deux serveurs répondent en parallèle, ce qui permet de comparer les réponses. Une fois validé, passez à la configuration finale. Remplacez `localhost` par votre nom de domaine : Caddy obtient alors un certificat Let's Encrypt et redirige HTTP vers HTTPS. Avec `localhost`, il utilise sa propre autorité locale, ce qui suffit pour tester.
+ 
+```caddyfile
+{
+	frankenphp {
+		php_ini expose_php Off
+		php_ini memory_limit 256M
+	}
+}
+ 
+localhost {
+	root /var/www/app/public
+	encode zstd br gzip
+ 
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+ 
+	php_server
+}
+```
+ 
+`frankenphp fmt --overwrite /etc/frankenphp/Caddyfile` remet le fichier au format attendu et fait disparaître l'avertissement « not formatted ».
+ 
+### Adapter le service systemd
+ 
+L'unité fournie par le paquet (`systemctl cat frankenphp`) mérite d'être lue : elle lance le serveur sous l'utilisateur `frankenphp`, depuis `/var/lib/frankenphp`, avec `ProtectHome=true`, `ProtectSystem=full` et `PrivateTmp=true`. Une application rangée dans `/home` lui serait donc invisible.
+ 
+Plutôt que de modifier ce fichier, ajoutez un fichier override pour les variables d'environnement qui étaient définies dans le pool PHP-FPM :
+ 
+```bash
+sudo mkdir -p /etc/systemd/system/frankenphp.service.d
+printf '[Service]\nEnvironment=MA_VARIABLE=valeur\n' | sudo tee /etc/systemd/system/frankenphp.service.d/override.conf
+sudo systemctl daemon-reload
+```
+ 
+La variable est ensuite lisible dans `$_SERVER` comme avec `getenv()`.
+ 
+### Basculer et vérifier
+ 
+```bash
+sudo frankenphp validate --config /etc/frankenphp/Caddyfile
+sudo systemctl stop nginx php8.5-fpm
+sudo systemctl restart frankenphp
+curl -sI http://localhost/
+curl -skI https://localhost/
+sudo journalctl -u frankenphp -n 20 --no-pager
+```
+ 
+Le premier `curl` doit renvoyer une redirection `308` vers HTTPS, le second une réponse `HTTP/2 200` sans en-tête `Server` ni `X-Powered-By`. Pour être certain que c'est bien FrankenPHP qui répond, une route de test qui renvoie `PHP_SAPI` affiche `frankenphp` au lieu de `fpm-fcgi`. Dans les logs, la ligne `FrankenPHP started` confirme le démarrage, avec la version de PHP et le nombre de threads. Quand tout est validé, empêchez l'ancienne stack de redémarrer avec la machine :
+ 
+```bash
+sudo systemctl disable nginx php8.5-fpm
+```
+ 
+### Activer le mode worker (optionnel)
+ 
+Depuis Symfony 7.4, le mode worker est pris en charge nativement par le composant Runtime : aucun paquet à ajouter. Il suffit de déclarer le worker dans `php_server`, avec un chemin absolu :
+ 
+```caddyfile
+php_server {
+	worker /var/www/app/public/index.php 2
+}
+```
+ 
+Un chemin relatif comme `worker index.php` est résolu depuis le dossier de travail du service (`/var/lib/frankenphp`), et non depuis `root` : le service refuse alors de démarrer. Pour vérifier que le worker est actif, un compteur `static` dans un contrôleur reste à 1 en mode classique et augmente à chaque requête en mode worker. Pour chiffrer le gain sur votre propre application, lancez un [test de charge avec k6, Gatling ou JMeter](/article/tests-de-charge-api-symfony-k6-gatling-jmeter) avant et après la bascule.
+ 
+L'application restant en mémoire, un déploiement n'est visible qu'après rechargement. Vider le cache est aussi indispensable, car en prod Symfony ne relit pas ses routes :
+ 
+```bash
+php bin/console cache:clear
+sudo chown -R dev:www-data var && sudo chmod -R 775 var
+sudo systemctl reload frankenphp
+```
+ 
+Le `reload` redémarre les workers sans couper le service. Remplacez `dev` par l'utilisateur qui déploie.
+ 
+### Revenir en arrière
+ 
+Tant que Nginx et PHP-FPM restent installés, le retour arrière prend une commande :
+ 
+```bash
+sudo systemctl stop frankenphp && sudo systemctl start php8.5-fpm nginx
+```
+ 
+Si ce retour doit durer, réactivez-les au démarrage avec `sudo systemctl enable nginx php8.5-fpm`. Pensez aussi aux variables d'environnement : celles ajoutées dans l'override systemd n'existent pas côté PHP-FPM. Gardez l'ancienne stack installée quelques jours avant de la désinstaller.
+ 
+### Les pièges rencontrés
+ 
+- **Le php.ini n'est plus le même** : FrankenPHP lit `/etc/php-zts/php.ini`, pas celui de PHP-FPM. Reportez vos réglages, dans ce fichier ou avec `php_ini` dans le Caddyfile. `expose_php` y est activé, d'où un en-tête `X-Powered-By` à couper.
+- **Les extensions non plus** : les paquets `php8.5-*` ne servent qu'au PHP d'Ubuntu. Il faut leurs équivalents `php-zts-*`. Avant PHP 8.6, `frankenphp php-cli -m` n'est pas disponible : vérifiez avec un script qui appelle `extension_loaded()`.
+- **Les permissions** : le service tourne sous `frankenphp`, pas `www-data`. Sans ajout au groupe, Symfony ne peut pas écrire dans `var/`.
+- **Les sessions** : FrankenPHP les stocke dans `/var/lib/php-zts/session`, PHP-FPM dans `/var/lib/php/sessions`. Elles survivent aux redémarrages, mais la bascule déconnecte tous les utilisateurs. Prévenez-les, ou faites pointer `session.save_path` vers l'ancien dossier.
+- **Les variables d'environnement** : `env[...]` et `fastcgi_param` disparaissent avec PHP-FPM et Nginx. Un fichier `.env.local.php` généré par `composer dump-env prod` continue de fonctionner, le reste passe par l'override systemd.
+- **Le temps d'exécution** : selon la documentation officielle, `max_execution_time` compte désormais le temps réel et non le temps CPU. Les attentes de base de données ou d'API comptent, une valeur calibrée pour PHP-FPM peut devenir trop basse.
 ## Le statut actuel du projet
-
+ 
 Depuis mai 2025, FrankenPHP est officiellement soutenu par la [PHP Foundation](https://thephp.foundation/blog/2025/05/15/frankenphp/) et son code est hébergé dans l'organisation GitHub officielle de PHP. Le projet, créé par Kévin Dunglas et sponsorisé par Les-Tilleuls.coop, conserve sa gouvernance d'origine. Ses images Docker, publiées sous le nom `dunglas/frankenphp`, sont construites à partir des images officielles de PHP.
-
+ 
 ## Synthèse
-
+ 
 FrankenPHP représente une évolution architecturale significative pour l'écosystème PHP, et un atout pour le [développement PHP sur mesure](/developpement-php) haute performance. En fusionnant le serveur web et l'interpréteur dans un processus unique, il élimine les couches intermédiaires qui pesaient sur les performances et la complexité opérationnelle. Le mode worker rompt avec le modèle share nothing quand les performances l'exigent, tout en préservant la possibilité de fonctionner en mode classique pour les cas où la robustesse de l'isolation prime. Pour les équipes qui déploient des applications PHP à fort trafic ou qui cherchent à simplifier leur infrastructure conteneurisée, FrankenPHP mérite une évaluation sérieuse.
-
+ 
 ## Pour aller plus loin
-
+ 
 - [Retour sur le Forum PHP 2024](/article/retour-sur-le-forum-php-2024), les tendances et nouveautés de l'écosystème PHP
 - [Site officiel de FrankenPHP](https://frankenphp.dev/), documentation, installation et guides de démarrage
 - [PHP 9.0 : ce que vous devez savoir](/article/php-9-0-devoile-ce-que-vous-devez-savoir-avant-la-sortie), les évolutions à venir du langage PHP
+ 
