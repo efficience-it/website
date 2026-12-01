@@ -387,6 +387,10 @@
     400,
     800
   ],
+  "cover-gestion-secrets-symfony": [
+    400,
+    800
+  ],
   "cover-git-bisect": [
     400,
     800
@@ -460,6 +464,14 @@
     800
   ],
   "cover-mcp-symfony-php": [
+    400,
+    800
+  ],
+  "cover-mercure-symfony-real-time": [
+    400,
+    800
+  ],
+  "cover-mercure-symfony": [
     400,
     800
   ],
@@ -735,6 +747,10 @@
     400,
     800
   ],
+  "cover-souverainete-numerique-hebergement": [
+    400,
+    800
+  ],
   "cover-sso-keycloak-symfony": [
     400,
     800
@@ -840,6 +856,10 @@
     800
   ],
   "cover-technical-debt": [
+    400,
+    800
+  ],
+  "cover-tests-charge-api-symfony": [
     400,
     800
   ],

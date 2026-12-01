@@ -222,7 +222,7 @@ final readonly class UpdateSalesStatistics
 }
 ```
 
-By default, events should be **asynchronous**. This is the natural use case, and it is exactly what makes Messenger indispensable for [industrial applications](/secteur/industrie) (in French) that orchestrate complex workflows between several systems: validating the order does not need to wait for the email to be sent. Configure the routing in `messenger.yaml`:
+By default, events should be **asynchronous**. This is the natural use case, and it is exactly what makes Messenger indispensable for [industrial applications](/secteur/industrie) (in French) that orchestrate complex workflows between several systems: validating the order does not need to wait for the email to be sent. To show users the progress of asynchronous processing, Mercure can [push a real-time progress bar](/en/article/mercure-symfony-real-time-progress-bar). Configure the routing in `messenger.yaml`:
 
 ```yaml
 framework:
