@@ -101,7 +101,13 @@ La même clé secrète, d'au moins 32 caractères, doit être connue du hub et d
  
 ```bash
 SECRET=$(openssl rand -hex 32)
+sudo mkdir -p /etc/systemd/system/frankenphp.service.d
 printf '[Service]\nEnvironment=MERCURE_JWT_KEY=%s\n' "$SECRET" | sudo tee /etc/systemd/system/frankenphp.service.d/override.conf
+cat >> .env.local <<EOF
+MERCURE_URL=https://localhost/.well-known/mercure
+MERCURE_PUBLIC_URL=https://localhost/.well-known/mercure
+MERCURE_JWT_SECRET=$SECRET
+EOF
 ```
  
 Côté Symfony, MercureBundle 0.7 parle le protocole 1.0 par défaut et refuse de compiler sans les claims `iss`, `sub` et `client_id`. L'`iss` doit correspondre à l'`issuer` du Caddyfile, et le nom du cookie à celui que le hub attend :
