@@ -2,7 +2,7 @@
 title: "Mémoire persistante de Claude Code : du CLAUDE.md au LLM Wiki"
 date: "2026-11-27"
 updatedAt: "2026-11-27"
-author: "Efficience IT"
+author: "Romain Brillant"
 category: "IA"
 excerpt: "CLAUDE.md, rules, auto memory et LLM Wiki de Karpathy : comment donner une mémoire durable à Claude Code sur un projet Symfony, et ce qu'il ne faut jamais y mettre."
 image: "/images/blog/cover-memoire-persistante-claude-code.webp"
@@ -38,7 +38,7 @@ Un projet n'a pas un seul CLAUDE.md, mais une pile de fichiers lus du plus gén�
 
 Claude lit aussi les CLAUDE.md des répertoires parents, et charge ceux des sous-dossiers seulement quand il travaille sur un fichier qui s'y trouve. Sur un monorepo Symfony avec un front séparé, chaque partie peut donc avoir ses propres consignes.
 
-La documentation recommande de rester sous les 200 lignes par fichier. Les imports permettent de découper un gros CLAUDE.md : une ligne `@docs/architecture.md` insère le contenu d'un autre fichier, jusqu'à quatre niveaux d'imbrication. Attention, un import ne fait pas économiser de contexte : le fichier importé est chargé en même temps que celui qui l'importe. Pour vraiment alléger le démarrage, il faut passer par des règles ciblées.
+La documentation recommande de rester sous les 200 lignes par fichier. Les imports permettent de découper un gros CLAUDE.md : une ligne `@docs/architecture.md` insère le contenu d'un autre fichier, jusqu'à quatre niveaux d'imbrication selon cette même documentation. Attention, un import ne fait pas économiser de contexte : le fichier importé est chargé en même temps que celui qui l'importe. Pour vraiment alléger le démarrage, il faut passer par des règles ciblées.
 
 ### Des règles ciblées avec .claude/rules
 
@@ -73,7 +73,7 @@ Quelques limites à connaître : l'auto memory est propre à une machine et n'es
 
 ## Le LLM Wiki d'Andrej Karpathy
 
-En avril 2026, Andrej Karpathy a publié un court document, le [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f), qui décrit une façon de construire une base de connaissances avec un LLM. Il part d'un constat sur le RAG classique : à chaque question, le modèle recherche des morceaux dans les documents bruts et reconstruit sa réponse. Rien ne s'accumule d'une question à l'autre.
+Andrej Karpathy a publié un court document, le [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f), qui décrit une façon de construire une base de connaissances avec un LLM. Il part d'un constat sur le RAG classique : à chaque question, le modèle recherche des morceaux dans les documents bruts et reconstruit sa réponse. Rien ne s'accumule d'une question à l'autre.
 
 Sa proposition : demander au LLM de construire et d'entretenir progressivement un wiki, c'est-à-dire un ensemble de fichiers markdown liés entre eux, placé entre vous et vos sources. Les connaissances sont consolidées une fois, puis mises à jour, au lieu d'être redécouvertes à chaque fois.
 
