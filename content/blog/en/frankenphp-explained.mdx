@@ -14,8 +14,8 @@ faq:
     answer: "PHP-FPM uses the FastCGI protocol to communicate between the web server (Nginx) and PHP, which adds overhead to every request. FrankenPHP embeds the PHP interpreter directly in a Caddy server written in Go, removing that intermediate layer. Worker mode keeps the application in memory between requests."
   - question: "Does FrankenPHP work with Symfony and Laravel?"
     answer: "Yes. FrankenPHP is compatible with all PHP frameworks. Symfony supports it officially through the Runtime component, and Laravel works with FrankenPHP through Laravel Octane. Configuration is minimal: a single line in the Dockerfile is enough."
-updatedAt: "2026-11-09"
-translatedFromUpdatedAt: "2026-11-09"
+updatedAt: "2026-11-30"
+translatedFromUpdatedAt: "2026-11-30"
 ---
 
 PHP still powers a considerable share of the web today, carried by mature frameworks like Symfony and Laravel and by CMSs like WordPress and Drupal. Yet its historical execution model suffers from a fundamental limitation: every HTTP request triggers a full cycle of initialization, execution and teardown. FrankenPHP aims to solve this structural problem by rethinking how PHP runs on the server.
@@ -58,7 +58,7 @@ Worker mode is FrankenPHP's most significant contribution. In this mode, the PHP
 
 The measured gain is substantial. Benchmarks show response times three to five times lower than PHP-FPM on Symfony or Laravel applications. On a typical REST API, processing time drops from 15-20 ms to 3-5 ms per request, since bootstrapping runs only once.
 
-FrankenPHP integrates particularly well with Symfony, whose [strengths for web projects](/en/article/why-choose-symfony) combine naturally with the performance gains of worker mode. To enable worker mode with Symfony, the integration goes through the [Runtime component](https://symfony.com/doc/current/components/runtime.html):
+FrankenPHP integrates particularly well with Symfony, whose [strengths for web projects](/en/article/why-choose-symfony) combine naturally with the performance gains of worker mode. To enable worker mode with Symfony, the integration goes through the [Runtime component](https://symfony.com/doc/current/components/runtime.html). Since Symfony 7.4, it detects FrankenPHP and enables worker mode without any extra package. For earlier versions, install the dedicated runtime:
 
 ```bash
 composer require runtime/frankenphp-symfony
@@ -105,6 +105,168 @@ The third step is the production deployment with enhanced monitoring. For teams 
 ### Production Considerations
 
 In production, several points deserve particular attention. Memory management in worker mode requires monitoring the workers and restarting them periodically to prevent leaks. Debugging with Xdebug is still natively supported, but behavior differs in worker mode because the context persists. PHP extensions compiled in C remain compatible, since FrankenPHP runs the same Zend Engine as PHP-FPM. Finally, Caddy's configuration offers enough granularity for production needs (rate limiting, WAF, observability through structured access logs).
+
+## Migrating Step by Step From Nginx + PHP-FPM to FrankenPHP
+
+The strategy above sets the direction. Here is the full recipe for a Debian or Ubuntu server without containers, where Nginx and PHP-FPM serve a Symfony application. If your application already runs in containers, the official image remains the most direct path.
+
+Every command was run on November 30, 2026 on Ubuntu 26.04.1 LTS (WSL2 with systemd), with Nginx 1.28.3, PHP-FPM 8.5.4, FrankenPHP 1.14.0 (Caddy 2.11.9, PHP 8.5.13 ZTS) and Symfony 8.1.13. The official guide on [migrating from Nginx and PHP-FPM](https://frankenphp.dev/docs/migrate/) is a useful companion to this recipe.
+
+### Starting Point and Prerequisites
+
+The application lives in `/var/www/app`, its `var/` directory belongs to the `www-data` group, and Nginx forwards requests to PHP-FPM through the `/run/php/php8.5-fpm.sock` socket. If your Nginx also acts as a reverse proxy for other services, read our analysis of [Traefik vs Nginx in production](/en/article/traefik-vs-nginx-production) before removing it.
+
+Before touching anything, list what the current stack configures outside the code:
+
+- loaded extensions (`php -m`);
+- values changed in `/etc/php/8.5/fpm/php.ini` (`memory_limit`, `upload_max_filesize`…);
+- environment variables passed by the PHP-FPM pool (`env[...]`) or by Nginx (`fastcgi_param`);
+- headers added by Nginx (`add_header`).
+
+FrankenPHP does not pick up any of these four points automatically.
+
+### Installing FrankenPHP
+
+```bash
+curl https://frankenphp.dev/install.sh | sh
+frankenphp version
+```
+
+On Debian and Ubuntu, the script installs the official deb package. The binary lands in `/usr/bin/frankenphp`, with a separate ZTS PHP (`php-zts-*` packages), a Caddyfile in `/etc/frankenphp/Caddyfile`, a `php.ini` in `/etc/php-zts/php.ini` and a `frankenphp` systemd service that is already enabled. That service immediately tries to listen on port 80, which Nginx holds, and keeps restarting. Stop it while you prepare the configuration:
+
+```bash
+sudo systemctl stop frankenphp
+```
+
+Then install the missing extensions. In our test, `intl` was not included by default:
+
+```bash
+sudo apt install -y php-zts-intl
+```
+
+### Writing the Caddyfile
+
+The Nginx `server` block translates into a few lines. `root` stays `root`, `php_server` replaces both `try_files` and the `fastcgi_pass` block, `header` replaces `add_header`, and the `ssl_certificate` directives disappear: Caddy manages certificates on its own. Start on a test port, without stopping Nginx:
+
+```caddyfile
+{
+	frankenphp
+}
+
+:8080 {
+	root /var/www/app/public
+	encode zstd br gzip
+	php_server
+}
+```
+
+The service runs as the `frankenphp` user, which must be able to write to `var/`:
+
+```bash
+sudo usermod -aG www-data frankenphp
+sudo frankenphp validate --config /etc/frankenphp/Caddyfile
+sudo systemctl start frankenphp
+curl -s http://localhost/ ; curl -si http://localhost:8080/
+```
+
+Both servers answer side by side, so you can compare their responses. Once that checks out, move to the final configuration. Replace `localhost` with your domain name: Caddy then obtains a Let's Encrypt certificate and redirects HTTP to HTTPS. With `localhost`, it uses its own local authority, which is enough for testing.
+
+```caddyfile
+{
+	frankenphp {
+		php_ini expose_php Off
+		php_ini memory_limit 256M
+	}
+}
+
+localhost {
+	root /var/www/app/public
+	encode zstd br gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	php_server
+}
+```
+
+`frankenphp fmt --overwrite /etc/frankenphp/Caddyfile` puts the file back into the expected format and removes the "not formatted" warning.
+
+### Adjusting the systemd Service
+
+The unit shipped with the package (`systemctl cat frankenphp`) is worth reading: it runs the server as the `frankenphp` user, from `/var/lib/frankenphp`, with `ProtectHome=true`, `ProtectSystem=full` and `PrivateTmp=true`. An application stored under `/home` would therefore be invisible to it.
+
+Instead of editing that file, add an override file for the environment variables that were defined in the PHP-FPM pool:
+
+```bash
+sudo mkdir -p /etc/systemd/system/frankenphp.service.d
+printf '[Service]\nEnvironment=MY_VARIABLE=value\n' | sudo tee /etc/systemd/system/frankenphp.service.d/override.conf
+sudo systemctl daemon-reload
+```
+
+The variable is then readable in `$_SERVER` as well as with `getenv()`.
+
+### Switching Over and Checking
+
+```bash
+sudo frankenphp validate --config /etc/frankenphp/Caddyfile
+sudo systemctl stop nginx php8.5-fpm
+sudo systemctl restart frankenphp
+curl -sI http://localhost/
+curl -skI https://localhost/
+sudo journalctl -u frankenphp -n 20 --no-pager
+```
+
+The first `curl` should return a `308` redirect to HTTPS, the second an `HTTP/2 200` response without a `Server` or `X-Powered-By` header. To be sure FrankenPHP is the one answering, a test route that returns `PHP_SAPI` shows `frankenphp` instead of `fpm-fcgi`. In the logs, the `FrankenPHP started` line confirms startup, with the PHP version and the number of threads. Once everything is validated, prevent the old stack from starting with the machine:
+
+```bash
+sudo systemctl disable nginx php8.5-fpm
+```
+
+### Enabling Worker Mode (Optional)
+
+Since Symfony 7.4, the Runtime component supports worker mode natively: there is no package to add. You only need to declare the worker in `php_server`, with an absolute path:
+
+```caddyfile
+php_server {
+	worker /var/www/app/public/index.php 2
+}
+```
+
+A relative path such as `worker index.php` is resolved from the service's working directory (`/var/lib/frankenphp`), not from `root`, and the service then refuses to start. To check that the worker is active, a `static` counter in a controller stays at 1 in classic mode and increases with each request in worker mode. To measure the gain on your own application, run a [load test with k6, Gatling or JMeter](/article/tests-de-charge-api-symfony-k6-gatling-jmeter) (in French) before and after the switch.
+
+Since the application stays in memory, a deployment only becomes visible after a reload. Clearing the cache is also essential, because in prod Symfony does not re-read its routes:
+
+```bash
+php bin/console cache:clear
+sudo chown -R dev:www-data var && sudo chmod -R 775 var
+sudo systemctl reload frankenphp
+```
+
+The `reload` restarts the workers without stopping the service. Replace `dev` with the user who deploys.
+
+### Rolling Back
+
+As long as Nginx and PHP-FPM stay installed, rolling back takes one command:
+
+```bash
+sudo systemctl stop frankenphp && sudo systemctl start php8.5-fpm nginx
+```
+
+If the rollback has to last, re-enable them at boot with `sudo systemctl enable nginx php8.5-fpm`. Remember environment variables too: those added in the systemd override do not exist on the PHP-FPM side. Keep the old stack installed for a few days before removing it.
+
+### Pitfalls We Ran Into
+
+- **The php.ini is not the same**: FrankenPHP reads `/etc/php-zts/php.ini`, not the PHP-FPM one. Carry over your settings, in that file or with `php_ini` in the Caddyfile. `expose_php` is enabled there, hence an `X-Powered-By` header to turn off.
+- **Neither are the extensions**: `php8.5-*` packages only serve Ubuntu's PHP. You need their `php-zts-*` equivalents. Before PHP 8.6, `frankenphp php-cli -m` is not available: check with a script that calls `extension_loaded()`.
+- **Permissions**: the service runs as `frankenphp`, not `www-data`. Without adding it to the group, Symfony cannot write to `var/`.
+- **Sessions**: FrankenPHP stores them in `/var/lib/php-zts/session`, PHP-FPM in `/var/lib/php/sessions`. They survive restarts, but the switchover logs every user out. Warn them, or point `session.save_path` to the old directory.
+- **Environment variables**: `env[...]` and `fastcgi_param` go away with PHP-FPM and Nginx. A `.env.local.php` file generated by `composer dump-env prod` keeps working, and the rest goes through the systemd override.
+- **Execution time**: according to the official documentation, `max_execution_time` now counts wall-clock time rather than CPU time. Database and API waits count, so a value tuned for PHP-FPM may become too low.
 
 ## Current Status of the Project
 
