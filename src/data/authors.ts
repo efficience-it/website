@@ -35,6 +35,13 @@ const knownAuthors: Record<string, AuthorPerson> = {
     url: `${BASE_URL}/la-team`,
     sameAs: [],
   },
+  "Romain Brillant": {
+    "@type": "Person",
+    name: "Romain Brillant",
+    jobTitle: "Stagiaire développeur web",
+    url: `${BASE_URL}/la-team`,
+    sameAs: ["https://github.com/romain-brl"],
+  },
 };
 
 const organizationAuthor: AuthorOrganization = {

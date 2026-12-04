@@ -459,6 +459,14 @@
     400,
     800
   ],
+  "cover-mercure-symfony-real-time": [
+    400,
+    800
+  ],
+  "cover-mercure-symfony": [
+    400,
+    800
+  ],
   "cover-messenger-hexagonal": [
     400,
     800
