@@ -1,0 +1,303 @@
+---
+title: "Mercure avec Symfony : une barre de progression en temps réel, pas à pas"
+date: "2026-12-01"
+updatedAt: "2026-12-01"
+author: "Romain Brillant"
+category: "Symfony"
+excerpt: "Recette testée pour afficher l'avancement d'un import CSV traité par Messenger grâce à Mercure et au hub intégré à FrankenPHP, mises à jour privées comprises."
+image: "/images/blog/cover-mercure-symfony.webp"
+proficiencyLevel: "Expert"
+faq:
+  - question: "Faut-il installer un serveur Mercure séparé avec Symfony ?"
+    answer: "Non, si l'application tourne sur FrankenPHP : le hub Mercure est intégré et s'active avec une directive mercure dans le Caddyfile. Un hub autonome reste possible si l'application tourne sur Nginx et PHP-FPM."
+  - question: "Pourquoi l'abonnement Mercure renvoie-t-il une erreur 400 ?"
+    answer: "Depuis Mercure 1.0, le paramètre topic= a été remplacé par match= pour une correspondance exacte et match_urlpattern= pour un motif. Un hub 1.0 rejette les anciens paramètres avec une erreur 400."
+  - question: "Comment empêcher un inconnu d'écouter les mises à jour Mercure ?"
+    answer: "En publiant des mises à jour privées (private: true) et en donnant au navigateur un cookie JWT qui l'autorise à écouter uniquement ses propres sujets, via l'option subscribe de la fonction Twig mercure()."
+---
+ 
+Un import CSV de plusieurs milliers de lignes, un export qui prend deux minutes, une commande qui change de statut : dans tous ces cas, l'utilisateur fixe une page figée en se demandant si quelque chose se passe. Mercure règle ce problème en poussant l'information vers le navigateur au moment où elle existe. Cet article construit un cas concret de bout en bout : un import CSV traité en arrière-plan par Symfony Messenger, avec une barre de progression qui avance en direct.
+ 
+## Mercure en quelques lignes
+ 
+Mercure est un protocole de publication et d'abonnement bâti sur les Server-Sent Events (SSE). Le navigateur ouvre une connexion HTTP longue vers un **hub** et s'abonne à des sujets. Le serveur publie des mises à jour sur ces sujets via une simple requête POST au hub, qui les redistribue aux abonnés.
+ 
+Face aux WebSockets, Mercure a l'avantage de rester du HTTP classique : pas de protocole à part, reconnexion automatique gérée par le navigateur, compatibilité avec HTTP/2 et HTTP/3. Il couvre le cas le plus fréquent, le serveur qui informe le client. Si le client doit envoyer un flux continu au serveur (jeu, édition collaborative fine), les WebSockets restent plus adaptés. Face au polling, Mercure évite des centaines de requêtes inutiles et affiche l'information sans délai.
+ 
+## Le projet de départ et les versions testées
+ 
+Chaque commande et chaque extrait de code ci-dessous ont été exécutés le 1er décembre 2026 sur Ubuntu 26.04.1 LTS (WSL2), avec Symfony 8.1.12, MercureBundle 0.7.0 (composant symfony/mercure 0.10.0), Messenger 8.1.12, DoctrineBundle 3.4.2 et FrankenPHP 1.14.0, qui embarque le hub Mercure 1.1.6. Si vous découvrez FrankenPHP, notre article [Concrètement, c'est quoi FrankenPHP ?](/article/concretement-cest-quoi-frankenphp) détaille son installation et sa configuration avec systemd.
+ 
+On part d'un projet Symfony vierge :
+ 
+```bash
+composer create-project symfony/skeleton /var/www/mercure-demo
+cd /var/www/mercure-demo
+composer require symfony/mercure-bundle symfony/messenger symfony/doctrine-messenger doctrine/doctrine-bundle symfony/twig-bundle
+```
+ 
+## Préparer la file Messenger
+ 
+Le traitement doit tourner en arrière-plan, sinon la barre de progression n'a aucun sens. La file d'attente est stockée dans une base SQLite, ce qui évite d'installer un serveur de base de données. Il faut l'extension pour le PHP d'Ubuntu, utilisé par la console, et pour celui de FrankenPHP :
+ 
+```bash
+sudo apt install -y php8.5-sqlite3 php-zts-pdo-sqlite
+```
+ 
+La recette de DoctrineBundle génère une configuration qui suppose l'ORM complet, et `cache:clear` échoue avec « The doctrine/orm package is required ». Messenger n'a besoin que de la connexion :
+ 
+```yaml
+# config/packages/doctrine.yaml
+doctrine:
+    dbal:
+        url: '%env(resolve:DATABASE_URL)%'
+```
+ 
+```yaml
+# config/packages/messenger.yaml
+framework:
+    messenger:
+        transports:
+            async: '%env(MESSENGER_TRANSPORT_DSN)%'
+        routing:
+            App\Message\ImportCsv: async
+```
+ 
+```bash
+# .env.local
+DATABASE_URL="sqlite:///%kernel.project_dir%/var/data.db"
+MESSENGER_TRANSPORT_DSN=doctrine://default
+```
+ 
+Si le choix du transport vous fait hésiter, notre comparatif [Symfony Messenger ou PHP Enqueue](/article/quelles-sont-les-differences-entre-symfony-messenger-php-enqueue-quoi-utiliser) passe en revue les options.
+ 
+## Activer le hub intégré à FrankenPHP
+ 
+Mercure 1.0 a durci son modèle d'autorisation. Les directives `publisher_jwt` et `subscriber_jwt`, encore présentes dans beaucoup de tutoriels, font désormais échouer le démarrage. Les clés se déclarent dans un bloc `issuer` :
+ 
+```caddyfile
+localhost {
+	root /var/www/mercure-demo/public
+	encode zstd br gzip
+ 
+	mercure {
+		issuer https://localhost {
+			publisher {
+				jwt {env.MERCURE_JWT_KEY} HS256
+			}
+			subscriber {
+				jwt {env.MERCURE_JWT_KEY} HS256
+			}
+		}
+		anonymous
+		debugger
+	}
+ 
+	php_server
+}
+```
+ 
+La même clé secrète, d'au moins 32 caractères, doit être connue du hub et de Symfony. On la génère une fois et on la place dans `.env.local` et dans un override systemd de FrankenPHP :
+ 
+```bash
+SECRET=$(openssl rand -hex 32)
+sudo mkdir -p /etc/systemd/system/frankenphp.service.d
+printf '[Service]\nEnvironment=MERCURE_JWT_KEY=%s\n' "$SECRET" | sudo tee /etc/systemd/system/frankenphp.service.d/override.conf
+cat >> .env.local <<EOF
+MERCURE_URL=https://localhost/.well-known/mercure
+MERCURE_PUBLIC_URL=https://localhost/.well-known/mercure
+MERCURE_JWT_SECRET=$SECRET
+EOF
+```
+ 
+Côté Symfony, MercureBundle 0.7 parle le protocole 1.0 par défaut et refuse de compiler sans les claims `iss`, `sub` et `client_id`. L'`iss` doit correspondre à l'`issuer` du Caddyfile, et le nom du cookie à celui que le hub attend :
+ 
+```yaml
+# config/packages/mercure.yaml
+mercure:
+    hubs:
+        default:
+            url: '%env(MERCURE_URL)%'
+            public_url: '%env(MERCURE_PUBLIC_URL)%'
+            cookie_name: '__Secure-mercure_access_token'
+            jwt:
+                secret: '%env(MERCURE_JWT_SECRET)%'
+                publish: '*'
+                claims:
+                    iss: 'https://localhost'
+                    sub: 'mercure-demo'
+                    client_id: 'mercure-demo'
+```
+ 
+Avec `MERCURE_URL` et `MERCURE_PUBLIC_URL` à `https://localhost/.well-known/mercure` et `MERCURE_JWT_SECRET` à la valeur générée, on redémarre FrankenPHP et on vérifie que le hub accepte un abonnement :
+ 
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart frankenphp
+curl -sN -D - --max-time 5 'https://localhost/.well-known/mercure?match=test'
+```
+ 
+La réponse attendue est `HTTP/2 200` avec `content-type: text/event-stream`, puis la connexion reste ouverte.
+ 
+## Publier l'avancement depuis un handler Messenger
+ 
+Le message transporte l'identifiant de l'import et le chemin du fichier :
+ 
+```php
+namespace App\Message;
+ 
+final class ImportCsv
+{
+    public function __construct(
+        public readonly string $importId,
+        public readonly string $path,
+    ) {
+    }
+}
+```
+ 
+Le handler traite les lignes une à une et publie l'avancement après chacune. Le `usleep()` simule un traitement métier pour rendre la progression visible :
+ 
+```php
+namespace App\MessageHandler;
+ 
+use App\Message\ImportCsv;
+use Symfony\Component\Mercure\HubInterface;
+use Symfony\Component\Mercure\Update;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+ 
+#[AsMessageHandler]
+final class ImportCsvHandler
+{
+    public function __construct(private readonly HubInterface $hub)
+    {
+    }
+ 
+    public function __invoke(ImportCsv $message): void
+    {
+        $lines = file($message->path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        $rows = array_slice($lines, 1);
+        $total = count($rows);
+        $topic = 'https://localhost/imports/'.$message->importId;
+ 
+        foreach ($rows as $index => $line) {
+            str_getcsv($line, escape: '');
+            usleep(100000);
+ 
+            $this->hub->publish(new Update($topic, json_encode(['done' => $index + 1, 'total' => $total]), private: true));
+        }
+    }
+}
+```
+ 
+Dans une architecture plus structurée, ce handler devient un adaptateur qui appelle le domaine, comme nous le montrons avec [Messenger au cœur d'une architecture hexagonale](/article/symfony-messenger-colonne-vertebrale-archi-hexagonale).
+ 
+## S'abonner côté navigateur
+ 
+Le contrôleur génère l'identifiant de l'import **avant** l'envoi du fichier. La page s'abonne ainsi dès son affichage et ne rate aucune des premières mises à jour :
+ 
+```php
+namespace App\Controller;
+ 
+use App\Message\ImportCsv;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Routing\Attribute\Route;
+ 
+final class ImportController extends AbstractController
+{
+    #[Route('/', name: 'import_index', methods: ['GET'])]
+    public function index(): Response
+    {
+        $id = bin2hex(random_bytes(8));
+ 
+        return $this->render('import/index.html.twig', [
+            'id' => $id,
+            'topic' => 'https://localhost/imports/'.$id,
+        ]);
+    }
+ 
+    #[Route('/import/{id}', name: 'import_start', requirements: ['id' => '[a-f0-9]{16}'], methods: ['POST'])]
+    public function start(string $id, Request $request, MessageBusInterface $bus): JsonResponse
+    {
+        $file = $request->files->get('csv');
+        $path = $file->move($this->getParameter('kernel.project_dir').'/var/imports', $id.'.csv')->getPathname();
+ 
+        $bus->dispatch(new ImportCsv($id, $path));
+ 
+        return $this->json(['id' => $id], Response::HTTP_ACCEPTED);
+    }
+}
+```
+ 
+Côté template, la fonction Twig `mercure()` construit l'URL d'abonnement avec le bon paramètre `match=`. L'option `subscribe` dépose un cookie contenant un jeton qui autorise le navigateur à recevoir les mises à jour privées de ce sujet, et seulement celui-là :
+ 
+```twig
+<form id="import" action="{{ path('import_start', {id: id}) }}">
+    <input type="file" name="csv" accept=".csv" required>
+    <button>Importer</button>
+</form>
+<progress id="progress" value="0" max="1"></progress>
+<p id="status">En attente</p>
+<script>
+    const progress = document.getElementById('progress');
+    const status = document.getElementById('status');
+    const source = new EventSource({{ mercure(topic, {subscribe: topic})|json_encode|raw }});
+ 
+    source.onmessage = (event) => {
+        const { done, total } = JSON.parse(event.data);
+        progress.max = total;
+        progress.value = done;
+        status.textContent = `${done} / ${total} lignes`;
+        if (done === total) {
+            source.close();
+        }
+    };
+ 
+    document.getElementById('import').addEventListener('submit', (event) => {
+        event.preventDefault();
+        fetch(event.target.action, { method: 'POST', body: new FormData(event.target) });
+    });
+</script>
+```
+ 
+## Lancer le worker et tester
+ 
+```bash
+php bin/console messenger:setup-transports
+php bin/console messenger:consume async -vv
+```
+ 
+En envoyant un CSV de 50 lignes, la barre se remplit en cinq secondes. Le worker affiche une ligne `POST https://localhost/.well-known/mercure` en `200` par mise à jour, publiée en 4 à 8 ms, puis `handled successfully`.
+ 
+## Vérifier que les mises à jour restent privées
+ 
+Un « espion » sans jeton qui s'abonne à tous les imports avec un motif d'URL permet de le prouver :
+ 
+```bash
+curl -sN 'https://localhost/.well-known/mercure?match_urlpattern=https://localhost/imports/:id'
+```
+ 
+Sans `private: true`, il reçoit les 50 lignes `data: {"done":1,"total":50}`. Avec les mises à jour privées, il ne reçoit plus que les commentaires `:` de maintien de connexion, pendant que le navigateur, muni de son cookie, voit sa barre progresser. L'interface intégrée, activée par la directive `debugger`, est accessible sur `/.well-known/mercure/debug/` pour s'abonner ou publier à la main.
+ 
+## Passer en production
+ 
+Servir le hub sur la même origine que l'application, comme ici, évite toute configuration CORS. Si le hub vit sur un autre sous-domaine, la directive `cors_origins` doit lister explicitement les origines autorisées, car le cookie d'autorisation exige des requêtes avec identifiants. Derrière un reverse proxy qui termine TLS, préfixez l'adresse du site par `http://` pour désactiver le HTTPS de Caddy, et vérifiez que le proxy ne met pas le flux en mémoire tampon. Notre analyse [Traefik ou Nginx en production](/article/traefik-ou-nginx-en-production) aide à choisir ce proxy. Le transport par défaut, `bolt`, conserve l'historique des mises à jour sur un seul nœud. Enfin, retirez `anonymous` si aucune mise à jour publique n'est prévue. Avant d'ouvrir le service à tous, un [test de charge avec k6, Gatling ou JMeter](/article/tests-de-charge-api-symfony-k6-gatling-jmeter) indique combien de connexions simultanées le hub encaisse sur votre serveur.
+ 
+## Les pièges rencontrés
+ 
+- **`topic=` n'existe plus** : un hub Mercure 1.0 répond 400. Utilisez `match=` ou `match_urlpattern=`, ce que fait la fonction Twig `mercure()`.
+- **`publisher_jwt` refusé au démarrage** : passez au bloc `issuer`, plutôt que d'activer le mode de compatibilité qui relâche les vérifications du jeton.
+- **Le nom du cookie** : en mode debug, Symfony nomme le cookie `mercure_access_token`, alors que le hub lit `__Secure-mercure_access_token`. Sans `cookie_name`, le navigateur ne reçoit rien.
+- **Un cookie invisible dans les DevTools** : son `path` est limité à `/.well-known/mercure`. Vérifiez sa présence avec `curl -s -D - -o /dev/null https://localhost/`.
+- **« attempt to write a readonly database »** : la base SQLite créée par la console n'est pas inscriptible par l'utilisateur `frankenphp`. Les ACL doivent inclure le masque : `setfacl -R -m u:frankenphp:rwX -m m::rwX var`.
+- **Le certificat local** : pour publier vers `https://localhost`, le PHP de la console doit faire confiance à l'autorité locale de Caddy, à copier dans `/usr/local/share/ca-certificates`.
+- **Le worker garde l'ancien code** : relancez `messenger:consume` après chaque modification d'un handler.
+- **`frankenphp validate` échoue** : la variable `MERCURE_JWT_KEY` n'existe que dans l'environnement du service. Fournissez une valeur le temps de la validation.
+## Pour aller plus loin
+ 
+- [Documentation Mercure de Symfony](https://symfony.com/doc/current/mercure.html), configuration du bundle et publication
+- [Guide de migration vers Mercure 1.0](https://mercure.rocks/docs/UPGRADE), tous les changements du protocole
+ 
