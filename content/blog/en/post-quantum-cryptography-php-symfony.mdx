@@ -1,0 +1,139 @@
+---
+title: "Post-Quantum Cryptography and PHP: What Is Already Protected, What Is Not"
+date: "2026-12-04"
+updatedAt: "2026-12-04"
+author: "Romain Brillant"
+category: "Security"
+excerpt: "Hybrid TLS, the new sodium functions in PHP 8.6, the Symfony secrets vault, JWT: where post-quantum cryptography stands for a PHP application, and where to start."
+image: "/images/blog/cover-post-quantum-cryptography.webp"
+proficiencyLevel: "Intermediate"
+translationOf: "cryptographie-post-quantique-php-symfony"
+translatedFromUpdatedAt: "2026-12-04"
+faq:
+  - question: "Is my PHP website already protected against \"harvest now, decrypt later\"?"
+    answer: "For incoming HTTPS traffic, often yes: with OpenSSL 3.5 or a server such as Caddy and FrankenPHP, the hybrid X25519MLKEM768 key exchange is negotiated by default with recent browsers. You can check it with a single openssl s_client command. The rest (outgoing calls, encrypted secrets, data in the database) requires an inventory."
+  - question: "Does PHP 8.6 support post-quantum cryptography?"
+    answer: "Partly. PHP 8.6 adds the ML-KEM-768 and X-Wing KEMs to ext/sodium, provided it is built against libsodium 1.0.22 or later. There are no post-quantum signatures (ML-DSA) in PHP yet, and the openssl extension offers nothing post-quantum."
+  - question: "Do NIS2 or DORA require post-quantum cryptography?"
+    answer: "No, neither text mentions it. The deadlines come from NIST (RSA and ECDSA deprecated after 2030), ANSSI (requirements for product qualification starting in 2027) and the European roadmap (high-risk use cases migrated by the end of 2030)."
+---
+
+A quantum computer able to break RSA or elliptic curves does not exist yet. Still, the question already matters for a PHP application: encrypted data intercepted today could be decrypted on the day such a machine exists. This is the "harvest now, decrypt later" threat. This article reviews, with measurements, what is already protected in a PHP and Symfony stack, what is not, and where to start. Our starting point: the [request for native post-quantum cryptography support](https://github.com/php/php-src/issues/22862) opened on the PHP repository, which shows that the topic is reaching the language itself.
+
+## What Quantum Computers Break, and What They Do Not
+
+Shor's algorithm would let a quantum computer break all of today's asymmetric cryptography: RSA, ECDH key exchange (including X25519), and ECDSA and Ed25519 signatures. Symmetric cryptography and hash functions, on the other hand, are barely affected: AES-256, HMAC-SHA256 and password hashing with bcrypt and Argon2 keep a comfortable margin.
+
+Two risks also need to be told apart, because they are not equally urgent:
+
+- **Confidentiality** is at risk today: a key exchange recorded now can be replayed later. This is what "harvest now, decrypt later" targets.
+- **Signatures** will only be at risk once the quantum computer exists: impersonating a server or forging a token will require breaking them in real time. It is less urgent, except for very long-lived keys.
+
+To replace the vulnerable algorithms, NIST published three standards in 2024: ML-KEM (FIPS 203) for key exchange, and ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) for signatures.
+
+## The Timeline: 2027, 2030, 2035
+
+Three sources set the deadlines that matter for a European company.
+
+In the United States, the final version of the [NIST IR 8547 report](https://doi.org/10.6028/NIST.IR.8547), published in October 2026, deprecates all vulnerable asymmetric algorithms after 2030, whatever the key size: RSA, ECDSA, EdDSA and Diffie-Hellman key exchanges. They will be disallowed under NIST standards after 2035. A deprecated algorithm can still be used, but the data owner then carries the risk.
+
+In France, [ANSSI](https://cyber.gouv.fr/enjeux-technologiques/cryptographie-post-quantique/faq-pqc/) (in French) aims to set post-quantum requirements for product qualification starting in 2027, and considers that it will not be reasonable to buy products without post-quantum cryptography after 2030. It insists on hybridization: combining a classical algorithm with a post-quantum one, so as not to depend on a single one.
+
+At the European level, the NIS Cooperation Group's [coordinated roadmap](https://digital-strategy.ec.europa.eu/en/library/coordinated-implementation-roadmap-transition-post-quantum-cryptography) asks Member States for a national plan by the end of 2026, the migration of high-risk use cases by the end of 2030 at the latest, then of all the others by 2035.
+
+What about NIS2 or DORA? Neither text mentions post-quantum cryptography. They do require a controlled cryptography policy, which means knowing where and how cryptography is used. The inventory described at the end of this article therefore also supports your [NIS2 compliance](/en/article/nis2-symfony-compliance) or your [DORA resilience](/en/article/dora-symfony-resilience).
+
+## On the Web Side: TLS Is Often Already Protected
+
+The good news first. For HTTPS traffic, the hybrid `X25519MLKEM768` key exchange (classical X25519 combined with ML-KEM-768) is already widely deployed. It is handled by the web server or the CDN, not by PHP code. OpenSSL has offered it by default since version 3.5, and so do the Chrome and Firefox browsers.
+
+To check a site, one command is enough with OpenSSL 3.5:
+
+```bash
+openssl s_client -connect www.itefficience.com:443 -groups X25519MLKEM768:X25519 </dev/null 2>/dev/null | grep "group"
+```
+
+On our own site, the result is `Negotiated TLS1.3 group: X25519MLKEM768`: the connection is already protected against "harvest now, decrypt later", even though the certificate is still signed with RSA. We ran the same test on a local [FrankenPHP server](/en/article/frankenphp-explained), without any specific TLS configuration: it negotiates `X25519MLKEM768` too. On `localhost`, remember to add `-servername localhost`, otherwise the handshake fails and the command prints `<NULL>`.
+
+Two points still need watching:
+
+- **Outgoing calls** from PHP (external APIs, database, SMTP) depend on the OpenSSL version of the Docker image or the server. An image based on an old distribution will only use X25519.
+- **Certificates** remain RSA or ECDSA. This is not urgent, since authentication is only at risk from a real-time attack. Let's Encrypt is preparing compact post-quantum certificates, Merkle Tree Certificates, with production targeted for 2027. Nothing to change on this side today.
+
+## On the PHP Side: What PHP 8.6 Really Brings
+
+PHP 8.6, released on November 19, 2026, adds two key encapsulation mechanisms (KEMs) to `ext/sodium`: ML-KEM-768 alone, and X-Wing, the ML-KEM-768 + X25519 hybrid recommended by libsodium. Our article on [what is new in PHP 8.6](/article/php-8-6-nouveautes-deprecations-migration) (in French) covers the rest of the release.
+
+A KEM does not encrypt a message directly: it produces a 32-byte shared secret, which is then used as a symmetric key.
+
+```php
+$keypair = sodium_crypto_kem_keypair();
+$publicKey = sodium_crypto_kem_publickey($keypair);
+
+// Sender side: a ciphertext to send and a shared secret
+[$ciphertext, $sharedSecret] = sodium_crypto_kem_enc($publicKey);
+
+// Recipient side: the same secret, recovered with the secret key
+$sameSecret = sodium_crypto_kem_dec($ciphertext, sodium_crypto_kem_secretkey($keypair));
+```
+
+We measured these functions with PHP 8.6.0 and libsodium 1.0.22, over 1,000 exchanges (development machine, WSL2):
+
+| Mechanism | Public key | Ciphertext | Time per exchange |
+|---|---|---|---|
+| X-Wing (hybrid) | 1,216 bytes | 1,120 bytes | 213 µs |
+| ML-KEM-768 | 1,184 bytes | 1,088 bytes | 79 µs |
+| X25519 (classical) | 32 bytes | 32 bytes | not measured |
+
+The time cost is negligible for a web application. Size, however, changes scale: the public key is 38 times larger than with X25519.
+
+There is a catch, though: these functions only exist if PHP is built against libsodium 1.0.22 or later. The stable release of Debian, on which the official PHP Docker images are based, still ships libsodium 1.0.18, and so did the Ubuntu PHP package we tested. You therefore need to build libsodium yourself or wait for the distributions. To find out where you stand:
+
+```bash
+php -r 'var_dump(SODIUM_LIBRARY_VERSION, function_exists("sodium_crypto_kem_keypair"));'
+```
+
+What is still missing:
+
+- **Post-quantum signatures**: nothing for ML-DSA in PHP 8.6.
+- **The openssl extension**: the request for native support mentioned in the introduction is still open, and such a change will require an RFC.
+- **Paragon's libraries** (`ext-pqcrypto` and `pqcrypto_compat`) cover ML-KEM, ML-DSA and SLH-DSA, but their author himself advises [not to deploy them in production yet](https://paragonie.com/blog/2026/04/post-quantum-cryptography-for-php-community).
+
+For tokens, RFC 9964 standardized ML-DSA for JOSE in May 2026. Watch the size: an ML-DSA-44 signature is about 2,420 bytes, against 64 for ECDSA P-256. A JWT carried in an HTTP header or a cookie can quickly exceed server and proxy limits. It is one more criterion when choosing between [JWT, Biscuit and PASETO](/article/jwt-biscuit-paseto-jetons-autorisation-api-symfony) (in French).
+
+## On the Symfony Side: the Secrets Vault, a Textbook Case
+
+The Symfony secrets vault encrypts each secret with `sodium_crypto_box_seal()`, and therefore with X25519. The encrypted values are designed to be committed to Git. This is exactly the "harvest now, decrypt later" scenario: anyone who copies the repository today keeps these values, and could decrypt them later using the public key, which is already in the repository.
+
+Rotating the keys with `secrets:generate-keys --rotate` is not enough, because the old values remain in the Git history. The real answer is to **change the values themselves** (passwords, API keys) on the day the vault moves to a post-quantum algorithm, and to keep the most sensitive secrets in an external manager from now on, as shown in our comparison of [secrets management with SOPS or Vault](/article/gestion-secrets-symfony-sops-vault) (in French).
+
+The same reasoning applies to your own code: isolate cryptography behind an interface. This is crypto-agility, which lets you change algorithms without rewriting the application.
+
+```php
+interface KeyEncapsulation
+{
+    /** @return array{0: string, 1: string} the ciphertext and the shared secret */
+    public function encapsulate(string $publicKey): array;
+
+    public function decapsulate(string $ciphertext, string $secretKey): string;
+}
+```
+
+A first implementation can rely on X25519, a second one on X-Wing as soon as your environment has libsodium 1.0.22.
+
+## Where to Start: the Inventory
+
+The first step is not technical: it is knowing where asymmetric cryptography lives in your application. Here is the list we review:
+
+- incoming TLS, to check with the `openssl s_client` command above;
+- outgoing TLS: the OpenSSL version of images and servers;
+- JWT tokens and their signature algorithm;
+- the Symfony secrets vault and any committed encrypted file;
+- incoming and outgoing webhook signatures;
+- [encrypted data in the database](/article/chiffrement-donnees-doctrine-postgresql) (in French), depending on whether it uses symmetric or asymmetric encryption;
+- encrypted backups;
+- SSH keys and deployment keys.
+
+For each item, two questions are enough to set priorities. Is the algorithm asymmetric (RSA, ECDH, ECDSA, Ed25519)? If it is AES-256, HMAC or a password hash, it is barely affected. Must the data stay confidential after 2030? If so, it is the priority.
+
+None of this means rewriting everything tomorrow. For most PHP applications, incoming TLS is already hybrid, and the rest can be planned along with the upgrades of PHP, libsodium and libraries.
