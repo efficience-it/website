@@ -1,0 +1,167 @@
+---
+title: "Profiling PHP : Blackfire, Tideways, Datadog, Sentry ou extensions open source ?"
+date: "2026-12-02"
+updatedAt: "2026-12-03"
+author: "Romain Brillant"
+category: "PHP"
+excerpt: "Comparatif des outils de profiling et d'APM pour PHP et Symfony, avec le surcoût mesuré de Xdebug, SPX, XHProf et Excimer et les tarifs vérifiés de Blackfire, Tideways, Datadog et Sentry."
+image: "/images/blog/cover-profiling-php.webp"
+proficiencyLevel: "Expert"
+faq:
+  - question: "Quel profileur PHP peut-on laisser tourner en production ?"
+    answer: "Un profileur par échantillonnage comme Excimer, avec une période d'au moins 10 ms. Dans nos mesures, il ajoute environ 6 % au temps de réponse, contre +60 à +300 % pour les profileurs qui instrumentent chaque appel de fonction."
+  - question: "Xdebug ralentit-il PHP quand il est installé mais désactivé ?"
+    answer: "Très peu : avec xdebug.mode=off, nous avons mesuré environ 2 % de surcoût, dans la marge d'erreur. En mode profil, la même page devient en revanche trois fois plus lente."
+  - question: "Faut-il choisir entre Sentry et Blackfire ?"
+    answer: "Non, ils se complètent. Sentry suit les erreurs et donne une vue d'ensemble des performances en production, Blackfire profile en détail une requête précise et vérifie les performances en CI."
+---
+
+Une page qui met deux secondes à s'afficher, un worker Messenger qui consomme toute la mémoire, une facture d'hébergement qui grimpe : à un moment, il faut savoir précisément où part le temps. Les outils pour y répondre se ressemblent de loin mais mesurent des choses différentes, à des coûts très différents. Ce comparatif s'appuie sur des mesures réelles et sur les tarifs publics relevés le 2 décembre 2026.
+
+## Profiling, APM, suivi d'erreurs : trois familles
+
+Un **profileur** décompose une exécution fonction par fonction : quelle méthode a pris 300 ms, laquelle a alloué 50 Mo. C'est l'outil du diagnostic précis, sur une requête donnée. En développement, le [Profiler de Symfony](https://symfony.com/doc/current/profiler.html) donne déjà une première vue : temps par étape, requêtes Doctrine, mémoire. Il ne descend pas au niveau de chaque fonction, d'où les outils de ce comparatif.
+
+Un **APM** (Application Performance Monitoring) observe toutes les requêtes en continu : temps de réponse par route, requêtes SQL lentes, appels HTTP externes, traces distribuées entre services. Il dit **où** chercher, le profileur dit **pourquoi**.
+
+Le **suivi d'erreurs** capture les exceptions avec leur contexte (utilisateur, requête, version déployée) et les regroupe. Il ne mesure pas la performance, mais c'est souvent le premier outil installé.
+
+Les offres actuelles brouillent ces frontières : Tideways et Blackfire combinent profiler et monitoring, Sentry ajoute du tracing et du profiling, Datadog couvre tout. La bonne question reste la même : quel problème voulez-vous résoudre ?
+
+## Instrumentation ou échantillonnage
+
+Un profileur **instrumente** quand il enregistre l'entrée et la sortie de chaque appel de fonction. Le résultat est exact, mais chaque appel coûte un peu de temps, et une page Symfony en fait des dizaines de milliers.
+
+Un profileur **échantillonne** quand il regarde la pile d'appels à intervalle régulier, par exemple toutes les 10 ms. Les fonctions très courtes peuvent passer inaperçues, mais le surcoût devient faible et prévisible. C'est la seule approche raisonnable pour profiler en continu en production.
+
+## Ce que coûtent réellement les extensions open source
+
+Nous avons mesuré le surcoût de Xdebug 3.5.3, SPX 0.4.22, XHProf 2.3.10 et Excimer 1.2.7 sur une même page Symfony 8.1 qui trie et affiche 2 000 lignes via Twig. Le serveur est [FrankenPHP](/article/concretement-cest-quoi-frankenphp) 1.14 en mode classique, avec PHP 8.5.13 ZTS, sur Ubuntu 26.04 (WSL2). Chaque configuration a été mesurée avec `ab -n 500 -c 4`, ou `-n 100` pendant le profilage, puis comparée à la moyenne de cinq mesures sans extension : 58,9 ms.
+
+| Configuration | Temps moyen | Surcoût | Profils pour 100 requêtes |
+|---|---|---|---|
+| Aucune extension | 58,9 ms | référence | aucun |
+| Xdebug chargé, `mode=off` | 60,0 ms | +2 % | aucun |
+| SPX chargé, inactif | 60,8 ms | +3 % | aucun |
+| Excimer chargé, inactif | 60,0 ms | +2 % | aucun |
+| Excimer, période 10 ms | 62,4 ms | +6 % | 404 Ko |
+| Excimer, période 1 ms | 76,0 ms | +29 % | 964 Ko |
+| SPX en échantillonnage, 1 ms | 86,3 ms | +47 % | 836 Ko |
+| XHProf, temps réel seul | 95,1 ms | +61 % | 16 Mo |
+| SPX, instrumentation complète | 145,6 ms | +147 % | 29 Mo |
+| Xdebug, `mode=profile` | 185,4 ms | +215 % | 15 Mo |
+| XHProf avec `XHPROF_FLAGS_CPU` | 236,1 ms | +301 % | 21 Mo |
+
+Trois enseignements. Une extension **chargée mais inactive** coûte 2 à 3 %, à peine au-dessus de la variation entre deux mesures identiques (±1,5 %). L'**échantillonnage** coûte beaucoup moins cher : avec SPX, passer de l'instrumentation complète à un échantillon toutes les 1 ms divise le surcoût par 3 et le volume de données par 35. Enfin, l'option `XHPROF_FLAGS_CPU` à elle seule multiplie le surcoût de XHProf par cinq, car elle interroge le système à chaque appel de fonction.
+
+## Les extensions open source en pratique
+
+### Xdebug, la référence en développement
+
+Xdebug profile au format Cachegrind, lisible avec KCachegrind ou PhpStorm. Il est précis et universel, mais beaucoup trop lourd pour la production. Sous FrankenPHP, un piège nous a fait perdre 96 profils sur 100 : le nom de fichier par défaut contient le numéro de processus, or FrankenPHP traite toutes les requêtes dans un seul processus. Il faut un nom unique :
+
+```ini
+xdebug.mode=profile
+xdebug.start_with_request=yes
+xdebug.output_dir=/var/lib/frankenphp/profiles
+xdebug.profiler_output_name=cachegrind.out.%t.%r
+```
+
+Autre surprise : `ini_get('xdebug.mode')` renvoie une chaîne vide. Pour connaître le mode réellement actif, utilisez `xdebug_info('mode')`.
+
+### SPX, le plus simple à prendre en main
+
+SPX embarque une interface web et se déclenche par un cookie protégé par une clé. Il propose les deux approches, instrumentation complète ou échantillonnage, via le paramètre `SPX_SAMPLING_PERIOD` :
+
+```ini
+spx.http_enabled=1
+spx.http_key="une-clé-générée-avec-openssl-rand-hex-16"
+spx.http_ip_whitelist="127.0.0.1,::1"
+spx.data_dir=/var/lib/frankenphp/spx
+```
+
+Pensez à l'adresse IPv6 `::1` : un appel sur `localhost` passe souvent par elle, et SPX refuse alors silencieusement de profiler.
+
+### XHProf, l'historique
+
+Le fork maintenu de XHProf s'active dans le code avec `xhprof_enable()` et produit un tableau à sérialiser soi-même, à exploiter ensuite avec XHGui. Il a servi de base à Tideways. Sans l'option CPU, il reste correct pour des campagnes ponctuelles.
+
+### Excimer, le seul taillé pour la production
+
+Développé par Wikimedia, Excimer est un profileur par échantillonnage pur. Il ne fait rien tant que le code ne le démarre pas, ce qui permet de ne profiler qu'une fraction des requêtes. Voici le fichier à charger par `auto_prepend_file`, prévu pour la production. Afin de ne pas surcharger le disque, il ne profile qu'une requête sur cent :
+
+```php
+$random = random_int(1, 100);
+if ($random !== 1) {
+    return;
+}
+
+$excimer = new ExcimerProfiler();
+$excimer->setPeriod(0.01);
+$excimer->setEventType(EXCIMER_REAL);
+$excimer->start();
+
+register_shutdown_function(static function () use ($excimer): void {
+    $excimer->stop();
+    file_put_contents('/var/lib/frankenphp/excimer/'.uniqid('', true).'.txt', $excimer->getLog()->formatCollapsed());
+});
+```
+
+Pour nos mesures, nous avions retiré la condition `random_int()` afin de profiler toutes les requêtes. Pensez aussi à purger régulièrement le dossier des profils.
+
+Le format « collapsed » se transforme directement en flamegraph. Excimer fonctionne aussi en CLI, ce qui le rend utile pour comprendre un worker Messenger trop lent, un sujet que nous abordons dans notre comparatif [Symfony Messenger ou PHP Enqueue](/article/quelles-sont-les-differences-entre-symfony-messenger-php-enqueue-quoi-utiliser).
+
+## Les solutions SaaS
+
+### Blackfire
+
+Blackfire est né dans l'écosystème Symfony et reste le plus orienté développeur : profils comparables entre deux versions, recommandations, et surtout des assertions de performance exécutées en CI. D'après sa [page de tarifs](https://www.blackfire.io/pricing/), le plan Development coûte 33,25 € par mois, facturé uniquement à l'année, pour un utilisateur sans monitoring. Le plan Production coûte 158,25 € par mois à l'année (189,90 € au mois) avec 3 utilisateurs, 1 million de traces de monitoring et 5 Go de profilage continu. Il n'y a pas d'essai gratuit. Notre [guide de migration dans un projet Symfony](/article/guide-de-migration-dans-un-projet-symfony) montre comment ce type d'outil sécurise une montée de version.
+
+### Tideways
+
+Tideways, éditeur allemand issu de XHProf, est un APM pensé pour PHP : profiler, monitoring et suivi d'erreurs dans une seule offre. La facturation dépend du nombre de requêtes mensuelles, avec des utilisateurs et des projets illimités. Selon la [grille tarifaire de Tideways](https://tideways.com/profiler/pricing), le plan Team démarre à 69 € par mois jusqu'à 5 millions de requêtes, le plan Business à 159 €. Il n'y a pas de dépassement facturé, et un essai de 14 jours est proposé sans carte bancaire.
+
+### Datadog
+
+Datadog couvre toute l'observabilité, du serveur au navigateur. D'après la [page de tarifs de Datadog](https://www.datadoghq.com/pricing/?product=apm--continuous-profiler), son APM coûte 31 $ par hôte et par mois en engagement annuel. Le profileur continu est inclus dans APM Enterprise à 40 $ par hôte, ou disponible seul à partir de 19 $. L'extension PHP supporte les builds ZTS, donc FrankenPHP. La facture grossit vite avec le nombre d'hôtes, les logs et les traces indexées : c'est l'outil des organisations qui veulent tout centraliser.
+
+### Sentry
+
+Sentry part du suivi d'erreurs et y ajoute tracing et profiling. Les [plans Team et Business](https://sentry.io/pricing/) coûtent 26 $ et 80 $ par mois à l'année, avec utilisateurs illimités, 50 000 erreurs et 5 millions de spans inclus. Le profiling est facturé à part, 0,0315 $ par heure de profilage continu. Côté PHP, le SDK s'appuie sur Excimer : exactement l'extension mesurée plus haut.
+
+## Les budgets, en ordre de grandeur
+
+Tarifs publics hors taxes au 2 décembre 2026, engagement annuel, sans négociation :
+
+| Outil | Petite équipe (2 serveurs, quelques millions de requêtes) | Plateforme à fort trafic (20 serveurs, 100 millions de requêtes) |
+|---|---|---|
+| Blackfire Production | environ 160 € par mois | 160 € plus traces et environnements supplémentaires |
+| Tideways | 69 € (Team) à 159 € (Business) | palier supérieur, sur devis au-delà d'un milliard |
+| Datadog APM Enterprise | environ 80 $ par mois | environ 800 $ par mois, hors infrastructure et logs |
+| Sentry Team + profiling continu | environ 72 $ par mois | environ 490 $ par mois, hors dépassement des spans |
+| Extensions open source | 0 €, plus le temps d'exploitation | 0 €, plus stockage et outillage |
+
+Pour Sentry, le calcul suppose un profilage continu permanent, soit environ 730 heures par serveur et par mois. Le plan Team n'inclut que 5 millions de spans : à 100 millions de requêtes, on dépasse largement ce volume, et ce dépassement payant n'est pas compté dans le tableau. Pour l'open source, le coût réel est humain : stocker les profils, les visualiser, les faire tourner.
+
+## Les combinaisons qui fonctionnent
+
+Aucun outil ne fait tout bien. Les associations qui reviennent le plus souvent :
+
+- **SPX en développement, Tideways en production** : SPX pour creuser une requête en local, Tideways pour surveiller en continu à budget maîtrisé.
+- **Sentry pour les erreurs, Blackfire pour la performance** : Sentry signale qu'une route ralentit, Blackfire explique pourquoi et bloque la régression en CI.
+- **Excimer et Sentry** : le même échantillonneur, avec les profils envoyés et agrégés par Sentry.
+- **Datadog seul** : pertinent si l'entreprise l'utilise déjà pour l'infrastructure, beaucoup moins pour une seule application PHP.
+
+## Nos recommandations selon le contexte
+
+- **Budget nul** : SPX en développement, Excimer en production avec une période de 10 ms et un échantillon de requêtes.
+- **Startup** : Sentry Team pour les erreurs, SPX en local. Ajoutez le profiling Sentry quand le trafic le justifie.
+- **PME avec une application métier critique** : Tideways Team ou Business, la solution la plus complète pour PHP au meilleur prix.
+- **Grand compte multi-langages** : Datadog si l'observabilité est déjà centralisée, complété par Blackfire pour les équipes PHP qui veulent des tests de performance en CI.
+
+Quel que soit l'outil, une mesure n'a de valeur qu'avant et après une modification. C'est ce que nous faisons lors d'un [audit chez Efficience IT](/article/comment-se-passe-un-audit-chez-efficience-it-quel-contenu-comment-procede-t-on-quels-sont-les-criteres-quel-procede), et c'est ce qui nous a permis par exemple d'[accélérer la sérialisation d'une API avec AutoMapper](/article/automapper-serialisation-api-symfony-performances). Pour vérifier le comportement sous charge, combinez le profileur avec un [test de charge avec k6, Gatling ou JMeter](/article/tests-de-charge-api-symfony-k6-gatling-jmeter).
+
+## Pour aller plus loin
+
+- [Tout savoir sur la mise en cache](/article/tout-savoir-sur-la-mise-en-cache-tips), pour réduire le temps de réponse une fois les points lents identifiés
+- [Lazy objects natifs de PHP 8.4 dans Doctrine et Symfony](/article/lazy-objects-natifs-php-84-doctrine-symfony), un gain de performance mesurable au profileur
