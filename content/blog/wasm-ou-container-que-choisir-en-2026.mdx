@@ -87,7 +87,7 @@ Le container gagne dès que la charge embarque une stack lourde. Une application
 
 Le container gagne aussi sur les processus longs. Un worker Symfony Messenger qui traite des messages pendant des heures, un job de calcul batch, un [serveur Node.js](/developpement-nodejs) bâti sur [Express, Fastify ou Hono](/article/express-fastify-hono-quel-framework-nodejs-choisir) avec connexions persistantes : tous bénéficient d'un environnement chargé une fois pour toutes. Le cold start est amorti, l'OS sous-jacent rend service, et la portabilité WASI n'apporte rien de visible.
 
-Enfin, le container reste imbattable sur les dépendances binaires natives. ImageMagick, FFmpeg, drivers GPU, bibliothèques scientifiques compilées : autant de briques qui ne se portent pas vers WASM sans effort disproportionné. Pour ces charges, la question ne se pose pas.
+Enfin, le container reste imbattable sur les dépendances binaires natives. ImageMagick, FFmpeg, drivers GPU, bibliothèques scientifiques compilées : autant de briques qui ne se portent pas vers WASM sans effort disproportionné. Pour ces charges, la question ne se pose pas. Pour livrer une application PHP sans interpréteur installé, un [binaire statique avec static-php-cli ou FrankenPHP](/article/binaire-php-autonome-static-php-cli-frankenphp-box) est une troisième voie.
 
 ## Quand WASM change la donne
 
