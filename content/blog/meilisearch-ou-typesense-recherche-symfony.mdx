@@ -19,8 +19,6 @@ faq:
 
 Elasticsearch fait tout, mais il se paie en exploitation. Algolia est excellent, mais facturé à l'usage. Entre les deux, deux moteurs open source plus simples à faire tourner séduisent de plus en plus d'équipes Symfony : [Meilisearch](https://www.meilisearch.com/docs) et [Typesense](https://typesense.org/docs/). Notre article [Elasticsearch ou Algolia](/article/elasticsearch-ou-algolia-moteur-de-recherche-symfony) compare les deux options plus lourdes ; celui-ci traite l'option légère.
 
-Précision d'honnêteté : nous n'avons pas installé ni interrogé les deux moteurs sur un même jeu de données pour cet article. Il ne contient donc aucune mesure de pertinence, de vitesse ou de mémoire, et nous vous invitons à les obtenir sur vos propres données. À la date du 3 novembre 2026, les dernières versions publiées sur GitHub sont Meilisearch 1.56.1 et Typesense 30.2.
-
 ## Les besoins typiques
 
 Une recherche moderne attend plus qu'un `LIKE '%mot%'` :
@@ -40,7 +38,7 @@ Dans un projet Symfony déjà conteneurisé, ajouter un moteur de recherche tien
 ```yaml
 services:
   meilisearch:
-    image: getmeili/meilisearch:v1.56
+    image: getmeili/meilisearch:v1.60
     environment:
       MEILI_MASTER_KEY: "${MEILI_MASTER_KEY}"
     volumes:
@@ -73,8 +71,8 @@ Chaque éditeur propose aussi une offre hébergée (Meilisearch Cloud, Typesense
 
 ### Les intégrations Symfony
 
-- **Meilisearch** propose un [bundle Symfony officiel](https://github.com/meilisearch/meilisearch-symfony), sous licence MIT, dont la dernière version publiée est la 0.16.1 (février 2026). Il déclare les index dans un fichier de configuration et indexe les entités Doctrine.
-- **Typesense** fournit un [client PHP officiel](https://github.com/typesense/typesense-php) (version 6.0.0, janvier 2026) et un bundle communautaire, ACSEO TypesenseBundle, sous licence MIT, qui s'appuie sur ce client. À évaluer selon votre appétit pour un bundle non officiel.
+- **Meilisearch** propose un [bundle Symfony officiel](https://github.com/meilisearch/meilisearch-symfony), sous licence MIT. Il déclare les index dans un fichier de configuration et indexe les entités Doctrine.
+- **Typesense** fournit un [client PHP officiel](https://github.com/typesense/typesense-php) et un bundle communautaire, ACSEO TypesenseBundle, sous licence MIT, qui s'appuie sur ce client. À évaluer selon votre appétit pour un bundle non officiel.
 
 Dans les deux cas, un développement maison reste raisonnable : un service d'indexation de quelques dizaines de lignes, qui garde la maîtrise des champs envoyés. Exemple avec le client Typesense :
 
@@ -124,7 +122,7 @@ La messagerie apporte les reprises en cas d'échec : un moteur de recherche arr�
 
 ### Réindexer en totalité
 
-Prévoyez une commande de réindexation complète, qui lit toutes les entités par lots et les renvoie au moteur. Elle sert après un changement de schéma, une restauration ou un doute sur la cohérence. Lisez les entités par pages et videz le gestionnaire d'entités entre les lots : les bonnes pratiques de chargement sont détaillées dans notre article sur [Doctrine ORM 3](/article/doctrine-orm-3-0-une-nouvelle-version-majeure-pour-les-bases-de-donnees). Une technique fiable consiste à construire un nouvel index sous un autre nom, puis à basculer vers lui, par alias ou par échange d'index selon le moteur, une fois qu'il est complet.
+Prévoyez une commande de réindexation complète, qui lit toutes les entités par lots et les renvoie au moteur. Elle sert après un changement de schéma, une restauration ou un doute sur la cohérence. Lisez les entités par pages et videz le gestionnaire d'entités entre les lots, comme le permet [Doctrine ORM 3](/article/doctrine-orm-3-0-une-nouvelle-version-majeure-pour-les-bases-de-donnees). Une technique fiable consiste à construire un nouvel index sous un autre nom, puis à basculer vers lui, par alias ou par échange d'index selon le moteur, une fois qu'il est complet.
 
 ## Régler la pertinence
 
@@ -154,7 +152,7 @@ Pour la pertinence, testez avec vos vraies requêtes : un échantillon de vingt 
 ## Le choix en pratique
 
 - **Équipe qui veut une licence permissive et un bundle officiel** : Meilisearch.
-- **Équipe qui a de la mémoire à revendre et veut une latence minimale, ou qui apprécie la GPL** : Typesense.
+- **Équipe qui dispose de beaucoup de mémoire et veut une latence minimale, ou qui préfère une licence GPL** : Typesense.
 - **Doute** : comparez les deux sur un extrait de vos données, en une demi-journée. Les deux s'installent en quelques minutes avec Docker.
 
 ## Ce qu'il faut retenir
