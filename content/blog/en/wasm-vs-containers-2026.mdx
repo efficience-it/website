@@ -89,7 +89,7 @@ The container wins as soon as the workload carries a heavy stack. A full Symfony
 
 The container also wins on long-running processes. A Symfony Messenger worker processing messages for hours, a batch computing job, a [Node.js server](/developpement-nodejs) (in French) built on [Express, Fastify or Hono](/en/article/nodejs-framework-comparison) with persistent connections: all benefit from an environment loaded once and for all. The cold start is amortized, the underlying OS helps, and WASI portability brings nothing visible.
 
-Finally, the container remains unbeatable on native binary dependencies. ImageMagick, FFmpeg, GPU drivers, compiled scientific libraries: all building blocks that cannot be ported to WASM without disproportionate effort. For these workloads, the question does not arise.
+Finally, the container remains unbeatable on native binary dependencies. ImageMagick, FFmpeg, GPU drivers, compiled scientific libraries: all building blocks that cannot be ported to WASM without disproportionate effort. For these workloads, the question does not arise. To ship a PHP application without an interpreter installed, a [static binary with static-php-cli or FrankenPHP](/en/article/standalone-php-binary-box-static-php-cli-frankenphp) is a third way.
 
 ## When WASM Changes the Game
 
