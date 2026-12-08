@@ -1,0 +1,146 @@
+---
+title: "Distributing a Standalone PHP Binary: Box, static-php-cli and FrankenPHP"
+date: "2026-12-09"
+author: "Louis-Arnaud Catoire"
+category: "PHP"
+excerpt: "Ship a PHP application without PHP installed: PHAR with Box, static binary with static-php-cli, embedded web application with FrankenPHP. Methods, limits, signing, CI and a decision table."
+image: "/images/blog/cover-standalone-php-binary.webp"
+translationOf: "binaire-php-autonome-static-php-cli-frankenphp-box"
+faq:
+  - question: "Can you distribute a PHP application without installing PHP on the target machine?"
+    answer: "Yes, by embedding the interpreter with the application. static-php-cli compiles PHP and its extensions into a static binary; combined with a PHAR, it produces a single executable. FrankenPHP can also embed a complete web application, with its server, in a static binary."
+  - question: "What is the difference between a PHAR and a static binary?"
+    answer: "A PHAR is an archive of PHP code: it needs PHP installed on the machine to run. A static binary contains the interpreter itself. The two are often combined: a PHAR built with Box, glued to a static interpreter, gives an executable with no dependency."
+  - question: "Can all PHP extensions be compiled statically?"
+    answer: "No. Some extensions depend on system libraries that are hard to link statically, or are not supported by the build tool. Check the list of supported extensions and test the binary with the ones your application needs."
+  - question: "Should you sign a distributed PHP binary?"
+    answer: "It is strongly recommended for trust and, on some systems, required: macOS enforces signing and notarization to avoid warnings, and Windows shows alerts on unsigned executables. You also publish checksums with each release."
+updatedAt: "2026-12-09"
+translatedFromUpdatedAt: "2026-12-09"
+---
+
+Shipping a PHP tool to a customer who does not have PHP, or distributing a command to a whole team without making them install an interpreter and extensions: the need is common. Three approaches answer different cases: the PHAR with [Box](https://github.com/box-project/box), the static binary with [static-php-cli](https://github.com/crazywhalecc/static-php-cli), and the embedded web application with [FrankenPHP](https://frankenphp.dev/docs/embed/).
+
+This article presents them based on their documentation, with commands to adapt to your project and to the version of each tool.
+
+## When a Standalone Binary Makes Sense
+
+- **Command-line tools**: a generator, an audit or migration tool that you distribute to teams that do not have PHP.
+- **Embedded or desktop applications**: a local server that ships alongside another product.
+- **Delivery at a customer's site** with a constrained environment, where installing PHP or extensions is not possible.
+- **Lighter containers**: replace a full base image with a binary in a minimal image. Our article [why Docker is essential in production](/en/article/docker-production-reliability) sets the context for containers; the comparison [WebAssembly or containers](/en/article/wasm-vs-containers-2026) explores other delivery formats.
+
+## First Approach: the PHAR with Box
+
+A PHAR is an archive that bundles the code of a PHP application into a single file. Box simplifies building it: fast packaging, code isolation, a requirements checker, signing. A minimal configuration in `box.json`:
+
+```json
+{
+  "main": "bin/console",
+  "output": "build/my-tool.phar",
+  "directories": ["src", "config"],
+  "finder": [
+    {
+      "in": "vendor",
+      "exclude": ["tests", "test"]
+    }
+  ],
+  "compression": "GZ"
+}
+```
+
+You build with `box compile`. The result is a single file, but it **still requires PHP to be installed** to run: it is a simplified distribution, not a standalone binary. Its size shrinks by excluding tests and unnecessary files from dependencies.
+
+## Second Approach: a Static Binary with static-php-cli
+
+static-php-cli compiles the PHP interpreter and the extensions of your choice into a static executable, which requires neither PHP nor system libraries on the target machine. The tool has moved to its third major version (StaticPHP v3), now the default branch of the repository, and the v2 documentation announces its deprecation: always consult the documentation of the version you install.
+
+With v3, you describe the build in a `craft.yml` file, then run a single command:
+
+```yaml
+php-version: 8.4
+extensions: "mbstring,pcntl,posix,tokenizer,phar,filter,ctype"
+sapi:
+  - cli
+  - micro
+download-options:
+  prefer-pre-built: true
+```
+
+```bash
+./spc craft
+```
+
+The choice of extensions is decisive: an extension missing at compile time cannot be found at runtime. For a Symfony Console application, list them from `composer.json` and from the error messages of a first attempt.
+
+The `micro` variant merges the interpreter and a PHAR into a single executable:
+
+```bash
+./spc micro:combine build/my-tool.phar -O my-tool
+```
+
+The result is a single file with no dependency, which the user runs like any command. The tool's documentation describes this principle under the name phpmicro.
+
+### One Platform at a Time
+
+A binary depends on the target operating system and architecture. The build is generally done on the target platform, or in a suitable container for Linux. Plan one build per system and architecture pair (Linux x86_64 and ARM, macOS), and check the matrix of supported platforms at the date you read this: cross-compilation from Linux to macOS is not always possible.
+
+## Third Approach: an Embedded Web Application with FrankenPHP
+
+FrankenPHP can embed an application's code and resources in a static binary that contains the application, the PHP interpreter and the Caddy web server. For a Symfony project, the documentation describes the preparation: export the project without the Git history, switch to production mode, remove the tests, install dependencies without the development packages and optimize the environment file.
+
+The Linux build goes through a Docker builder provided by the project:
+
+```dockerfile
+FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
+
+WORKDIR /go/src/app/dist/app
+COPY . .
+
+WORKDIR /go/src/app/
+RUN EMBED=dist/app/ ./build-static.sh
+```
+
+Be careful, the documentation points out: some `.dockerignore` files, such as the one in the default Symfony Docker template, ignore `vendor/` and `.env` files, which must be kept for embedding. A `musl` variant exists for systems that use musl rather than the GNU library. For the server itself and how it works, see [what FrankenPHP is](/en/article/frankenphp-explained).
+
+This approach suits web applications delivered as a single file: demos, products installed at a customer's site, self-hosted services.
+
+## Limits to Know
+
+- **Extensions that cannot be compiled statically.** Some depend on system libraries that are hard to link or are not supported. Test the ones you need before choosing.
+- **System libraries.** A static binary embeds its own libraries: it no longer benefits from the system's security fixes, and you must rebuild it to pick up an update.
+- **Updates.** The user replaces the file with every release. Plan an update mechanism, or a command that checks for one.
+- **Signing.** For trust and to avoid warnings: signing PHARs with Box, signing and notarization on macOS, signing on Windows. Also publish checksums.
+- **Licenses.** A static binary gathers the code of PHP, its extensions and third-party libraries, each under its own license. Read them before redistributing, especially in a commercial context.
+
+## Publishing Releases from CI
+
+The usual pattern: on every release tag, a job builds the binary for each platform, computes the checksums, then publishes the files to GitHub releases.
+
+```yaml
+release:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - run: ./build.sh
+    - run: sha256sum my-tool > my-tool.sha256
+    - run: gh release upload "$GITHUB_REF_NAME" my-tool my-tool.sha256
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+For several platforms, use a job matrix with one runner per system. To organize the project's build commands, a task runner such as [Castor or Make](/en/article/castor-vs-make-symfony-task-runner) avoids duplicating scripts between the workstation and CI.
+
+## Which Approach to Choose
+
+| Need | Approach | Runtime dependency | Complexity |
+|---|---|---|---|
+| CLI tool for developers who have PHP | PHAR with Box | PHP installed | Low |
+| CLI tool for users without PHP | PHAR + static binary (micro) | None | Medium |
+| Web application delivered as a single file | Embedded FrankenPHP | None | Medium |
+| Very light container | Static binary in a minimal image | None | Medium |
+| Need for rare extensions | Classic Docker image | Docker | Low |
+
+## Key Takeaways
+
+Box produces a PHAR that is easy to distribute but requires PHP. static-php-cli and FrankenPHP embed the interpreter to remove that dependency: the first for command-line tools, the second for web applications. Choose your extensions from the start, plan one build per platform, sign your deliverables and publish checksums. Build a first test binary before committing, and measure its size on your own project.
