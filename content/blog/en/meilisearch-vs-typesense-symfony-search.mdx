@@ -1,0 +1,162 @@
+---
+title: "Meilisearch or Typesense for Search in Symfony?"
+date: "2026-12-13"
+author: "Louis-Arnaud Catoire"
+category: "Symfony"
+excerpt: "Meilisearch and Typesense compared for the search of a Symfony application: Docker setup, indexing from Doctrine with Messenger, integrations, memory, licenses, and when to prefer Elasticsearch or Algolia."
+image: "/images/blog/cover-meilisearch-typesense-search.webp"
+translationOf: "meilisearch-ou-typesense-recherche-symfony"
+faq:
+  - question: "What is the main difference between Meilisearch and Typesense?"
+    answer: "Typesense keeps the whole index in RAM, which gives very fast responses but requires sizing the memory according to the indexed data. Meilisearch relies on the disk and its cache. The licenses also differ: Meilisearch is under the MIT license for its community edition, Typesense under GPL 3."
+  - question: "Should you choose Meilisearch or Typesense rather than Elasticsearch?"
+    answer: "When the need is an instant search that tolerates typos, with filters and facets, on a moderate volume. Elasticsearch becomes relevant for very large volumes, complex aggregations, log analysis or advanced ecosystem needs, at the price of heavier operations."
+  - question: "How do you keep the index in sync with Doctrine?"
+    answer: "By reacting to entity changes: a Doctrine event listener sends a message to Symfony Messenger, whose handler updates the document in the engine. You also plan a full reindexing command, to rebuild the index after a schema change or an incident."
+  - question: "Are there Symfony bundles for these engines?"
+    answer: "Yes. Meilisearch offers an official Symfony bundle under the MIT license. For Typesense, an official PHP client exists, and a community bundle (ACSEO) builds on it. Check their maintenance before adopting them."
+updatedAt: "2026-12-13"
+translatedFromUpdatedAt: "2026-12-13"
+---
+
+Elasticsearch does everything, but it costs you in operations. Algolia is excellent, but billed by usage. Between the two, two simpler open source engines are winning over more and more Symfony teams: [Meilisearch](https://www.meilisearch.com/docs) and [Typesense](https://typesense.org/docs/). Our article [Elasticsearch or Algolia](/en/article/elasticsearch-vs-algolia-symfony) compares the two heavier options; this one covers the lightweight option.
+
+## Typical Needs
+
+A modern search expects more than `LIKE '%word%'`:
+
+- **Instant search**, as you type, with responses in a few milliseconds.
+- **Typo tolerance**, to find "shoes" when someone types "shose".
+- **Filters and facets**: category, price, brand, with counters.
+- **Synonyms**, so that "PC" finds "computer".
+- **Custom ranking**: promote products in stock, the most recent, the best rated.
+
+Both engines cover these needs with a simpler configuration than Elasticsearch.
+
+## Setup with Docker
+
+In an already containerized Symfony project, adding a search engine takes a few lines of `compose.yaml`:
+
+```yaml
+services:
+  meilisearch:
+    image: getmeili/meilisearch:v1.60
+    environment:
+      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY}"
+    volumes:
+      - meili-data:/meili_data
+    ports:
+      - "7700:7700"
+
+  typesense:
+    image: typesense/typesense:30.2
+    command: "--data-dir /data --api-key=${TYPESENSE_API_KEY}"
+    volumes:
+      - typesense-data:/data
+    ports:
+      - "8108:8108"
+
+volumes:
+  meili-data:
+  typesense-data:
+```
+
+You only need one of the two; we show them side by side to compare. Pin the image versions and keep the API key out of the repository. For the context of containers in production, read [why Docker is essential](/en/article/docker-production-reliability).
+
+### Resources
+
+The architectural difference affects sizing. According to the [Typesense documentation](https://typesense.org/docs/guide/system-requirements.html), the engine stores the whole index in memory, with a copy of the raw data on disk: the RAM needed depends directly on the size of the fields you index, with a rule of thumb of two to three times the size of those fields. Meilisearch relies more on the disk and the system cache. For a small catalog, neither is a constraint; for millions of documents, calculate before choosing.
+
+Each vendor also offers a hosted option (Meilisearch Cloud, Typesense Cloud), convenient if you do not want to run the service yourself.
+
+## Indexing from Doctrine Entities
+
+### Symfony Integrations
+
+- **Meilisearch** offers an [official Symfony bundle](https://github.com/meilisearch/meilisearch-symfony), under the MIT license. It declares indexes in a configuration file and indexes Doctrine entities.
+- **Typesense** provides an [official PHP client](https://github.com/typesense/typesense-php) and a community bundle, ACSEO TypesenseBundle, under the MIT license, which builds on that client. Evaluate it according to your appetite for an unofficial bundle.
+
+In both cases, a custom implementation remains reasonable: an indexing service of a few dozen lines, which keeps control over the fields sent. Example with the Typesense client:
+
+```php
+$client = new Typesense\Client([
+    'api_key' => $_ENV['TYPESENSE_API_KEY'],
+    'nodes' => [['host' => 'typesense', 'port' => '8108', 'protocol' => 'http']],
+    'connection_timeout_seconds' => 2,
+]);
+
+$client->collections->create([
+    'name' => 'products',
+    'fields' => [
+        ['name' => 'name', 'type' => 'string'],
+        ['name' => 'category', 'type' => 'string', 'facet' => true],
+        ['name' => 'price', 'type' => 'float'],
+    ],
+]);
+
+$results = $client->collections['products']->documents->search([
+    'q' => 'shose',
+    'query_by' => 'name',
+    'facet_by' => 'category',
+]);
+```
+
+Check the exact signature in the client's README for your version: the API changes between major versions.
+
+### Syncing on Every Change
+
+Updating the index inside the HTTP request slows down the user and makes the write fragile if the engine is unavailable. The right pattern goes through messaging: a Doctrine event listener detects the change, dispatches a message, and a handler updates the document.
+
+```php
+final class IndexProductHandler
+{
+    public function __construct(private ProductIndexer $indexer) {}
+
+    #[AsMessageHandler]
+    public function __invoke(IndexProduct $message): void
+    {
+        $this->indexer->upsert($message->productId);
+    }
+}
+```
+
+Messaging brings retries on failure: a search engine that is down for five minutes does not lose any updates. If you are unsure about the tool, our article on [Symfony Messenger and PHP-Enqueue](/en/article/symfony-messenger-vs-enqueue) helps you choose. Do not forget deletions: a deleted entity must disappear from the index.
+
+### Reindexing Everything
+
+Plan a full reindexing command, which reads all entities in batches and sends them back to the engine. It is useful after a schema change, a restore or a doubt about consistency. Read entities page by page and clear the entity manager between batches, as [Doctrine ORM 3](/en/article/doctrine-orm-3-changes) allows. A reliable technique is to build a new index under another name, then switch to it, through an alias or an index swap depending on the engine, once it is complete.
+
+## Tuning Relevance
+
+Once the data is indexed, most of the work consists of adjusting the ranking. Both engines let you declare the filterable fields, the searchable fields and their order of importance, as well as synonyms, for example "PC" and "computer". They also let you tune typo tolerance, which is useful for product names but a nuisance for exact references, where an approximation gives bad results.
+
+Custom ranking translates into a secondary sort criterion: at equal relevance, you promote the product in stock, the most recent or the best rated. Document each setting and its reason, because successive adjustments end up contradicting each other. Replay your reference sample of queries after every change: it is the only way to know whether a setting really improves the search or just moves the problem.
+
+## Comparison
+
+| Criterion | Meilisearch | Typesense |
+|---|---|---|
+| License | MIT for the community edition; an enterprise edition (advanced features such as sharding) under a commercial license | GPL 3 |
+| Index storage | Disk with cache | Entirely in memory |
+| Symfony integration | Official bundle | Official PHP client, community bundle |
+| Hosted option | Meilisearch Cloud | Typesense Cloud |
+| Facets, synonyms, typo tolerance | Yes | Yes |
+| Relevance, speed, memory | To be measured on your data | To be measured on your data |
+
+For relevance, test with your real queries: a sample of twenty to fifty representative searches, with the expected result for each, is worth more than a generic benchmark. Also measure the initial indexing time and the memory used on your volume.
+
+## When to Prefer Elasticsearch or Algolia
+
+- **Elasticsearch** if you have very large volumes, complex aggregations, log analysis, or if the ecosystem (tools, connectors, skills) weighs in the decision.
+- **Algolia** if you want to fully delegate operations and accept a usage-based cost.
+- **Meilisearch or Typesense** when an instant, tolerant, faceted search is enough, and you want to run it simply and at a controlled cost.
+
+## The Choice in Practice
+
+- **A team that wants a permissive license and an official bundle**: Meilisearch.
+- **A team with plenty of memory that wants minimal latency, or that prefers a GPL license**: Typesense.
+- **In doubt**: compare both on an extract of your data, in half a day. Both install in a few minutes with Docker.
+
+## Key Takeaways
+
+Meilisearch and Typesense cover instant search, typo tolerance and facets with much simpler operations than Elasticsearch. They differ mainly in their memory model, their license and their Symfony integrations. Sync the index through Messenger, plan a full reindexing, and decide with your own data rather than with vendor benchmarks.
