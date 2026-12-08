@@ -1,0 +1,150 @@
+---
+title: "ClickHouse and PostgreSQL for Analytics in a Symfony Application"
+date: "2026-12-15"
+author: "Louis-Arnaud Catoire"
+category: "Architecture"
+excerpt: "Dashboards, events, logs: how far PostgreSQL goes for the analytics of a Symfony application, what ClickHouse brings, how to feed it with Messenger and how to decide with your own measurements."
+image: "/images/blog/cover-clickhouse-postgresql-analytics.webp"
+translationOf: "clickhouse-postgresql-analytique-symfony"
+faq:
+  - question: "Can PostgreSQL be enough for analytics?"
+    answer: "Often, up to several tens of millions of rows, with suitable indexes, partitioning, materialized views and well-written queries. The threshold depends on your queries, your hardware and your latency requirements: it is found by measuring on your data, not by following a general rule."
+  - question: "What makes ClickHouse fast for aggregations?"
+    answer: "Its columnar storage: a query only reads the columns it needs, and the values of a single column compress very well. It also parallelizes computation across the available cores. In return, it is designed for large batch inserts and for data that almost never changes."
+  - question: "Can you update or delete rows in ClickHouse?"
+    answer: "Yes, but through mutations (ALTER TABLE UPDATE or DELETE), which the documentation describes as heavy operations not meant for frequent use. Data is therefore modeled as append-only events, avoiding row-by-row updates."
+  - question: "How do you feed ClickHouse from Symfony?"
+    answer: "By sending batches of events rather than one insert per event. With Symfony Messenger, you accumulate the messages and insert them in a single request, for example through ClickHouse's HTTP interface. Many small inserts create too many data parts and degrade performance."
+updatedAt: "2026-12-15"
+translatedFromUpdatedAt: "2026-12-15"
+---
+
+A dashboard that takes forty seconds to display, a production database that slows down whenever someone runs an export: analytics on a transactional database eventually becomes a problem. The answer is not always to add a new system. This guide helps you decide when [PostgreSQL](https://www.postgresql.org/docs/current/) is enough and when [ClickHouse](https://clickhouse.com/docs) becomes justified, from a Symfony application.
+
+There are no comparative figures here: the measurement protocol below lets you decide on your own data.
+
+## The Limits of a Transactional Database
+
+A transactional database (OLTP) is optimized for reading and modifying a few rows at a time while preserving consistency. Analytics (OLAP) does the opposite: it scans millions of rows to aggregate them. Three frictions appear:
+
+- **Aggregations over large volumes.** A `COUNT` or a grouped `SUM` over hundreds of millions of rows reads a lot of data, even if only two columns matter, because storage is organized by rows.
+- **Indexes.** They speed up precise lookups, but not full aggregations, and every index slows down writes and takes up space.
+- **Locks and concurrency.** A long analytical query runs alongside the application's writes and can degrade the experience of users.
+
+A first remedy is to query a read replica rather than the primary database. It isolates the load without changing engines.
+
+## What PostgreSQL Can Do
+
+PostgreSQL goes further than people think, and it is often the right first step.
+
+- **Suitable indexes.** For event tables written in chronological order, a BRIN index is very compact. Partial or covering indexes target dashboard queries.
+- **Partitioning.** [Declarative partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html) by date range limits reads to the relevant partitions and makes it easier to purge old data.
+- **Materialized views.** They precompute an aggregation, which you refresh periodically, as described in the documentation on materialized views.
+- **CTEs and window functions.** Running totals, rankings and comparisons between periods are written directly in SQL, thanks to window functions.
+- **Parallel query**, which spreads some reads and aggregations across several processes.
+
+An example of a daily aggregation served by a materialized view:
+
+```sql
+CREATE MATERIALIZED VIEW daily_events AS
+SELECT date_trunc('day', created_at) AS day,
+       event_type,
+       count(*) AS total
+FROM events
+GROUP BY 1, 2;
+
+CREATE UNIQUE INDEX ON daily_events (day, event_type);
+
+REFRESH MATERIALIZED VIEW CONCURRENTLY daily_events;
+```
+
+The unique index allows a refresh without blocking reads. On the Symfony side, Doctrine can query such a view with a native query or a read-only entity. If you are coming from another database, our [MySQL to PostgreSQL migration guide](/en/article/mysql-to-postgresql-doctrine) covers that move, and the choice of identifiers also affects index size: see [INT, UUID or ULID](/en/article/int-uuid-ulid-database-ids).
+
+## What ClickHouse Brings
+
+ClickHouse is a column-oriented database designed for analytics. Three ideas explain its performance:
+
+- **Columnar storage.** A query that aggregates two columns only reads those two columns, not whole rows.
+- **Compression.** The values of a single column look alike and compress well, which reduces the volume read from disk.
+- **Parallelism.** Computation is spread across the available cores.
+
+A table is defined with an engine, the most common being [MergeTree](https://clickhouse.com/docs/en/engines/table-engines/mergetree-family/mergetree):
+
+```sql
+CREATE TABLE events
+(
+    created_at DateTime,
+    event_type LowCardinality(String),
+    user_id UInt64,
+    payload String
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (event_type, created_at);
+```
+
+### The Constraints to Accept
+
+- **Updates.** Modifying or deleting rows goes through mutations. The ALTER TABLE UPDATE documentation describes them as heavy operations, not meant for frequent use. Data is therefore modeled as appended events, without modifying them.
+- **Joins.** They are supported, but they are not the engine's strong point: denormalized tables, which already contain the necessary fields, are preferred.
+- **Batch inserts.** Many small inserts create too many data parts and degrade performance. The documentation recommends grouping inserts, or using [asynchronous inserts](https://clickhouse.com/docs/en/optimize/asynchronous-inserts) when client-side batching is difficult.
+- **No OLTP-style transactions.** The engine was not designed for the row-level consistency of a business application.
+
+## The Architecture: Feeding ClickHouse from Symfony
+
+PostgreSQL remains the application's source of truth. ClickHouse receives a copy of the events to analyze, and only serves analytical reads.
+
+1. Your application emits an event (order, click, login), in addition to its usual write.
+2. A message is dispatched to Symfony Messenger, which does not slow down the user's request. To choose the messaging tool, see our comparison [Messenger or PHP-Enqueue](/en/article/symfony-messenger-vs-enqueue).
+3. A consumer accumulates the events and inserts them into ClickHouse in **batches**.
+4. Dashboards query ClickHouse.
+
+ClickHouse's HTTP interface lets you insert without a dedicated client. With Symfony's HttpClient component:
+
+```php
+$lines = array_map(
+    static fn (array $event): string => json_encode($event, JSON_THROW_ON_ERROR),
+    $events,
+);
+
+$this->httpClient->request('POST', 'http://clickhouse:8123/', [
+    'query' => ['query' => 'INSERT INTO events FORMAT JSONEachRow'],
+    'body' => implode("\n", $lines),
+]);
+```
+
+There is also a community PHP client, `smi2/phpClickHouse`, under the MIT license and maintained at the time of our check. Keep inserts to several thousand rows, with a maximum wait time so that data does not arrive indefinitely late. Plan for recovery: if the insert fails, the message must be replayable, and ClickHouse must tolerate a possible duplicate, for example with an event identifier and deduplication.
+
+On the query side, keep analytical queries behind a dedicated service, separate from the Doctrine repositories: it is not the same data model or the same guarantees.
+
+## Comparing on Your Data: a Measurement Protocol
+
+No published benchmark replaces a measurement on your own queries. Here is a reproducible protocol:
+
+1. **The dataset**: take a realistic extract of your events table, with a volume close to what you will have in a year (ten to a hundred million rows, for example), and state it.
+2. **The queries**: choose five to ten queries representative of your dashboards (aggregation by day, top N, filter on a period, count of distinct values).
+3. **The machine**: note the processor, the number of cores, the memory and the disk type, identical for both databases.
+4. **The cache state**: measure a first cold run, then the median of several warm runs.
+5. **The tools**: on PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS)`; on ClickHouse, the system query log.
+6. **The side costs**: import time, disk space used, memory consumed during the query.
+7. **The versions**: record those of both engines, with their configuration.
+
+Then compare the results to your goal, for example "dashboard displayed in under two seconds". If PostgreSQL reaches it with an index, a materialized view or partitioning, there is no need to add a system.
+
+## Operating Cost and Decision Criteria
+
+Adding ClickHouse means one more system to install, back up, monitor and update, and one more skill to maintain in the team. This cost is worth paying if the measured gain justifies the burden.
+
+| Situation | Recommended choice |
+|---|---|
+| A few million rows, dashboard queries | PostgreSQL, with indexes and materialized views |
+| Analytical load that hinders the primary database | PostgreSQL read replica first |
+| Append-only event series, hundreds of millions of rows | ClickHouse, after measuring |
+| Frequently modified data, complex joins | PostgreSQL |
+| Small team with no operating time | PostgreSQL, or a hosted ClickHouse offering |
+
+Also note that integer limits can surface on very large event tables: see our article on [hitting the integer ID ceiling](/en/article/mysql-int-max-id-bigint).
+
+## Key Takeaways
+
+For most Symfony applications, a well-equipped PostgreSQL (indexes, partitioning, materialized views, read replica) covers analytics for a long time. ClickHouse becomes relevant on very large volumes of append-only events, provided you accept batch inserts and the absence of frequent modifications. Feed it with Messenger, keep PostgreSQL as the source of truth, and decide with the protocol above rather than with generic benchmarks.

@@ -13,7 +13,7 @@ translatedFromUpdatedAt: "2026-10-12"
 
 ## Why 2,147,483,647 is an unavoidable wall
 
-A MySQL `INT SIGNED` stores its values on 4 bytes, which caps the address space at 2^31 - 1 for positive values. This ceiling looks comfortable on paper, but a system that generates rows at a high rate (application logs, business events, message queues, notification histories) can reach it within a few years. Worse, mass deletions followed by reinsertions do not recover the consumed identifiers: the auto-increment never goes backward. For teams considering a [migration from MySQL to PostgreSQL](/en/article/mysql-to-postgresql-doctrine), this constraint can be an extra motivation.
+A MySQL `INT SIGNED` stores its values on 4 bytes, which caps the address space at 2^31 - 1 for positive values. This ceiling looks comfortable on paper, but a system that generates rows at a high rate (application logs, business events, message queues, notification histories) can reach it within a few years. Worse, mass deletions followed by reinsertions do not recover the consumed identifiers: the auto-increment never goes backward. For teams considering a [migration from MySQL to PostgreSQL](/en/article/mysql-to-postgresql-doctrine), this constraint can be an extra motivation. For event tables that mostly serve analytics, it is also worth asking whether they should leave the transactional database: see [ClickHouse and PostgreSQL for analytics](/en/article/clickhouse-postgresql-analytics-symfony).
 
 The day the limit is crossed, MySQL returns an `Out of range value for column` error and refuses any new insert. The whole application freezes, queues saturate, and resolution time is measured in minutes of lost revenue.
 
