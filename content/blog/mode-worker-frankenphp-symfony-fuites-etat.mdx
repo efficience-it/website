@@ -19,8 +19,6 @@ faq:
 
 Le mode worker de FrankenPHP charge l'application une fois, puis la garde en mémoire pour traiter les requêtes suivantes. Le gain de performance est réel : plus de démarrage du noyau à chaque requête. Notre article sur [ce qu'est FrankenPHP](/article/concretement-cest-quoi-frankenphp) présente le serveur ; celui-ci traite la mise en production du mode worker, et plus précisément son piège principal : l'état qui survit d'une requête à l'autre.
 
-Précision : les exemples de code illustrent des cas typiques, d'après la documentation de [FrankenPHP](https://frankenphp.dev/docs/worker/) et de Symfony. Nous ne les avons pas exécutés pour cet article et nous ne publions donc aucune sortie de test : rejouez-les sur votre application avant de vous y fier.
-
 ## Le principe et son revers
 
 Dans le modèle classique, PHP repart de zéro à chaque requête : tout ce qui est en mémoire disparaît avec elle. En mode worker, le script de démarrage boucle sur les requêtes, et les objets du conteneur de services restent en vie. La documentation de FrankenPHP précise que les variables superglobales et `php://input` sont réinitialisées à chaque requête, mais pas vos propres objets.
@@ -85,7 +83,7 @@ Symfony et ses bundles, dont Doctrine, réinitialisent déjà leurs propres serv
 
 ### L'audit statique avec Igor-PHP
 
-[Igor-PHP](https://github.com/igor-php/igor-php) est un outil d'analyse statique conçu pour le mode worker de FrankenPHP. D'après son dépôt, il est écrit en Go, sous licence MIT, et sa dernière version publiée est la 0.10.1 (octobre 2026). Il détecte notamment les mutations de propriétés sur des services partagés, les propriétés statiques, les appels à `exit()` ou `die()`, les superglobales et les destructeurs sur des services partagés.
+[Igor-PHP](https://github.com/igor-php/igor-php) est un outil d'analyse statique conçu pour le mode worker de FrankenPHP. D'après son dépôt, il est écrit en Go, sous licence MIT, et il est encore en version 0.x, donc en évolution rapide. Il détecte notamment les mutations de propriétés sur des services partagés, les propriétés statiques, les appels à `exit()` ou `die()`, les superglobales et les destructeurs sur des services partagés.
 
 On l'installe en dépendance de développement :
 
