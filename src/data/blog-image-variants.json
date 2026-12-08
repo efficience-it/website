@@ -599,6 +599,10 @@
     400,
     800
   ],
+  "cover-php-profiling": [
+    400,
+    800
+  ],
   "cover-php-psr-standards": [
     400,
     800
@@ -660,6 +664,10 @@
     800
   ],
   "cover-pourquoi-symfony": [
+    400,
+    800
+  ],
+  "cover-profiling-php": [
     400,
     800
   ],
