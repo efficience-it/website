@@ -19,7 +19,7 @@ faq:
 
 Livrer un outil PHP à un client qui n'a pas PHP, ou distribuer une commande à toute une équipe sans lui faire installer un interpréteur et des extensions : le besoin est courant. Trois approches répondent à des cas différents : le PHAR avec [Box](https://github.com/box-project/box), le binaire statique avec [static-php-cli](https://github.com/crazywhalecc/static-php-cli), et l'application web embarquée avec [FrankenPHP](https://frankenphp.dev/docs/embed/).
 
-Cet article les présente d'après leurs documentations, avec les commandes à adapter à votre projet. Précision d'honnêteté : nous n'avons pas construit de binaire pour cet article, donc nous ne publions ni taille mesurée ni durée de compilation. Au 3 novembre 2026, les dernières versions publiées sur GitHub sont Box 4.7.1, static-php-cli 2.8.5 et FrankenPHP 1.13.4 ; contrôlez celles que vous utilisez.
+Cet article les présente d'après leurs documentations, avec des commandes à adapter à votre projet et à la version de chaque outil.
 
 ## Quand un binaire autonome a du sens
 
@@ -51,13 +51,22 @@ On construit avec `box compile`. Le résultat est un fichier unique, mais il **d
 
 ## Deuxième approche : un binaire statique avec static-php-cli
 
-static-php-cli compile l'interpréteur PHP et les extensions de votre choix en un exécutable statique, qui n'exige ni PHP ni bibliothèques système sur la machine cible. Sa documentation précise qu'elle porte désormais sur StaticPHP v3, encore en alpha, et que la v2 sera dépréciée après la version stable : à surveiller si vous bâtissez une chaîne de construction dessus.
+static-php-cli compile l'interpréteur PHP et les extensions de votre choix en un exécutable statique, qui n'exige ni PHP ni bibliothèques système sur la machine cible. L'outil est passé à sa troisième version majeure (StaticPHP v3), désormais la branche par défaut du dépôt, et la documentation de la v2 annonce sa dépréciation : consultez toujours la documentation de la version que vous installez.
 
-Le flux typique, en deux temps : télécharger les sources puis compiler en listant les extensions nécessaires :
+Avec la v3, on décrit la construction dans un fichier `craft.yml`, puis on lance une seule commande :
+
+```yaml
+php-version: 8.4
+extensions: "mbstring,pcntl,posix,tokenizer,phar,filter,ctype"
+sapi:
+  - cli
+  - micro
+download-options:
+  prefer-pre-built: true
+```
 
 ```bash
-spc download --for-extensions="mbstring,pcntl,posix,tokenizer,phar,filter,ctype"
-spc build "mbstring,pcntl,posix,tokenizer,phar,filter,ctype" --build-cli --build-micro
+./spc craft
 ```
 
 Le choix des extensions est déterminant : une extension absente à la compilation est introuvable à l'exécution. Pour une application Symfony Console, listez-les d'après `composer.json` et les messages d'erreur d'un premier essai.
@@ -65,8 +74,7 @@ Le choix des extensions est déterminant : une extension absente à la compilati
 La variante `micro` fusionne l'interpréteur et un PHAR dans un seul exécutable :
 
 ```bash
-cat buildroot/bin/micro.sfx build/mon-outil.phar > mon-outil
-chmod +x mon-outil
+./spc micro:combine build/mon-outil.phar -O mon-outil
 ```
 
 Le résultat est un fichier unique, sans dépendance, que l'utilisateur lance comme n'importe quelle commande. La documentation de l'outil décrit ce principe sous le nom de phpmicro.
