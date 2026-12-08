@@ -463,6 +463,10 @@
     400,
     800
   ],
+  "cover-memoire-persistante-claude-code": [
+    400,
+    800
+  ],
   "cover-mercure-symfony-real-time": [
     400,
     800
