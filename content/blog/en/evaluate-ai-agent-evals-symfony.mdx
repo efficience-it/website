@@ -1,0 +1,173 @@
+---
+title: "Evaluating an AI Agent: Measuring Its Reliability with Evals"
+date: "2026-12-17"
+author: "Louis-Arnaud Catoire"
+category: "AI"
+excerpt: "Evaluation set, exact rules, model-as-judge, RAG and agent metrics, evaluations in CI and drift tracking: measure the reliability of an LLM-based application instead of judging it by feel."
+image: "/images/blog/cover-evaluate-ai-agent-evals.webp"
+translationOf: "evaluer-agents-ia-evals-symfony"
+faq:
+  - question: "Why are unit tests not enough for an LLM?"
+    answer: "A unit test assumes that the same input gives the same output. A language model can answer differently to two identical calls, and several different answers can be equally correct. You therefore evaluate a success rate over a set of cases, with suitable criteria, rather than an exact equality on a single case."
+  - question: "How many cases does an evaluation set need?"
+    answer: "Start small: thirty to fifty well-chosen cases, drawn from real usage, edge cases and adversarial cases, are worth more than thousands of generic ones. The set grows with every bug observed in production, which becomes a new case."
+  - question: "Can you trust a model to judge another model?"
+    answer: "With caution. Research has shown that judge models have biases, such as a preference for long answers or for their own style. You frame the judge with a precise grid, compare it regularly with human judgments, and leave critical cases to a human review."
+  - question: "How do you track drift after a model change?"
+    answer: "By replaying the same evaluation set before and after the change, freezing the model and prompt versions, and comparing results case by case. You repeat the runs several times to tell a real regression from natural variability."
+updatedAt: "2026-12-17"
+translatedFromUpdatedAt: "2026-12-17"
+---
+
+"It seems to work": that is often where the evaluation of an assistant built on a language model stops. A few convincing tries, a successful demo, then production. When a user gets a wrong answer, nobody knows whether it is rare or frequent, or whether the latest prompt change made things worse.
+
+**Evals** replace gut feeling with measurement. This article presents the method and illustrates an evaluation harness in a Symfony application. The code below is an architecture example to adapt: your results will depend on your model, your prompts and your data. Our articles on [RAG with Symfony AI](/en/article/rag-symfony-ai-doctrine) and the [Symfony AI lessons learned on a legacy project](/en/article/symfony-ai-legacy-lessons) describe the kind of applications you want to evaluate.
+
+## Why Unit Tests Are Not Enough
+
+A classic test provides an input and expects an exact output. With a language model, two obstacles appear:
+
+- **The output is not deterministic.** Even with a low temperature, two calls can differ, and the provider can update the model.
+- **Several answers are correct.** A different wording is not an error; a wrong but well-written answer is a failure that an equality test does not see.
+
+Quality becomes a **distribution**: out of a hundred cases, how many pass? You therefore evaluate a success rate, with criteria suited to each case, and you monitor how it evolves. To understand the limits of models before designing the cases, our article on the [strengths and weaknesses of generative AI tools](/en/article/generative-ai-tools-strengths-weaknesses) is a good starting point.
+
+## Building an Evaluation Set
+
+It is the most valuable asset, and the one you cannot buy. A good set mixes four families of cases:
+
+- **Real cases**, taken from usage: real user questions, anonymized, with the expected answer validated by someone who knows the domain.
+- **Edge cases**: ambiguous questions, out-of-scope questions, empty or very long inputs, mixed languages.
+- **Adversarial cases**: attempts to bypass instructions, extract the system prompt or inject instructions into a document. The [OWASP list of risks for LLM applications](https://genai.owasp.org/llm-top-10/) helps you catalog them.
+- **Regressions**: every error found in production becomes a case, so that it does not come back.
+
+A few rules: version the set in the repository, label each case (category, severity), separate the cases used to tune the prompt from those used to validate, and start small. Thirty to fifty well-chosen cases are enough to get started.
+
+## Types of Evaluation
+
+### Exact Rules
+
+They check what can be verified without interpretation: the output is valid JSON, it contains a required field, it cites a source, it does not contain a forbidden term, the right tool was called with the right parameters. They are fast, free and reliable: use them as much as possible.
+
+### Comparison with a Reference
+
+The answer is compared with an expected answer: equality for short values, presence of key information, similarity for texts. It is useful when a good answer exists in a limited number of wordings.
+
+### Evaluation by Another Model
+
+A "judge" model scores the answer against a grid. It is flexible, but biases are documented. The study [Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685) highlights position, verbosity and self-preference biases. To limit them: a precise grid with separate criteria, a regular comparison with human judgments, a judge different from the evaluated model and a human review of critical cases.
+
+### Human Evaluation
+
+Slower and more expensive, it remains the reference. It is used to calibrate the automatic judge, for sensitive cases and to sample production.
+
+## Useful Metrics
+
+### For a RAG
+
+- **Relevance of the retrieved passages**: is the right document in the search results (presence rate in the top k)?
+- **Faithfulness**: does the answer rely only on the provided passages, without making things up?
+- **Coverage**: does the answer contain the expected information?
+
+These notions are formalized in the [Ragas](https://arxiv.org/abs/2309.15217) framework, which proposes automatic metrics for retrieval-augmented generation. Always separate the evaluation of retrieval from that of generation: a bad answer can come from a bad passage or from bad wording, and the fixes are not the same.
+
+### For an Agent
+
+- **Task success**, measured by a verifiable end state (the order was created, the file is modified).
+- **The number of steps** and tool calls: an agent that gets there in thirty steps is less reliable than one that gets there in five.
+- **Cost** in tokens and response time.
+- **Tool errors** and dangerous actions avoided.
+
+When the agent calls tools exposed by an MCP server, also evaluate the quality of those calls: our article on [choosing between MCP, CLI and API](/en/article/mcp-vs-cli-vs-api-php) sheds light on the design of these interfaces.
+
+## An Evaluation Harness in Symfony
+
+The idea: a file of cases, a command that replays them, checks, a report, and an exit code usable in CI. A case, in JSON Lines format:
+
+```json
+{"id":"refund-01","input":"Can I get a refund after 20 days?","expect":{"contains":["14 days"],"forbidden":["lifetime guarantee"],"must_cite":true},"tags":["edge"]}
+```
+
+The model is isolated behind an interface, which lets you test the harness without calling an external service:
+
+```php
+interface AnswerGenerator
+{
+    public function answer(string $input): GeneratedAnswer;
+}
+
+final class GeneratedAnswer
+{
+    public function __construct(
+        public readonly string $text,
+        public readonly int $tokens,
+        public readonly array $sources,
+    ) {}
+}
+```
+
+Each rule is an independent check:
+
+```php
+final class ContainsCheck implements Check
+{
+    public function run(EvalCase $case, GeneratedAnswer $answer): bool
+    {
+        foreach ($case->expect['contains'] ?? [] as $needle) {
+            if (!str_contains(mb_strtolower($answer->text), mb_strtolower($needle))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+```
+
+The command replays the cases and decides on success:
+
+```php
+#[AsCommand(name: 'app:evals:run')]
+final class RunEvalsCommand extends Command
+{
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $passed = 0;
+        $total = 0;
+        $tokens = 0;
+
+        foreach ($this->cases->load($input->getArgument('file')) as $case) {
+            $answer = $this->generator->answer($case->input);
+            $total++;
+            $tokens += $answer->tokens;
+
+            if ($this->allChecksPass($case, $answer)) {
+                $passed++;
+            }
+        }
+
+        $rate = $total > 0 ? $passed / $total : 0.0;
+        $output->writeln(sprintf('%d/%d passed (%.0f %%), %d tokens', $passed, $total, $rate * 100, $tokens));
+
+        return $rate >= (float) $input->getOption('threshold') ? Command::SUCCESS : Command::FAILURE;
+    }
+}
+```
+
+The report is more useful if it lists, case by case, the identifier, the result of each check, the tokens consumed and the answer obtained, so that you can understand a failure without replaying it. Test the harness itself with a fake generator, using the usual [Symfony](https://symfony.com/doc/current/testing.html) testing tools.
+
+## Running Evaluations in CI
+
+- **A short set on every change** to the prompt, code or configuration, with a success threshold that fails the build.
+- **A full set** on a schedule (every night, or before a production release), which is more expensive.
+- **Repeated runs** (three to five) to separate natural variability from a real regression, by comparing averages rather than a single draw.
+- **A frozen model version** when the provider allows it, recorded in the report along with the prompt used.
+- **A history** of results to see the trend.
+
+### Tracking Drift
+
+A change of model, prompt or indexed documents can degrade cases that used to work. Replay the set before and after, compare case by case rather than on the average alone, and look first at the cases that go from passed to failed. A stable overall rate can hide regressions offset by progress elsewhere.
+
+## Key Takeaways
+
+Evaluating an LLM-based application means measuring a success rate over a versioned set of cases: real ones, edge cases, adversarial ones, and cases drawn from production errors. Favor exact rules, add an automatic judge with caution and calibrate it on human judgments. Measure retrieval and generation separately for a RAG, and success, steps and cost for an agent. Plug a short set into CI, replay the full set on every model change, and build your own measurement before comparing it with other people's.
