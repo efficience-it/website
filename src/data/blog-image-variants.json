@@ -235,6 +235,10 @@
     400,
     800
   ],
+  "cover-deploiement-sans-interruption-symfony": [
+    400,
+    800
+  ],
   "cover-deployer-nuxtjs": [
     400,
     800
@@ -384,6 +388,10 @@
     800
   ],
   "cover-geo-moteurs-ia": [
+    400,
+    800
+  ],
+  "cover-gestion-secrets-symfony": [
     400,
     800
   ],
@@ -651,6 +659,10 @@
     400,
     800
   ],
+  "cover-podman-docker-php-symfony": [
+    400,
+    800
+  ],
   "cover-post-quantum-cryptography": [
     400,
     800
@@ -759,6 +771,10 @@
     400,
     800
   ],
+  "cover-souverainete-numerique-hebergement": [
+    400,
+    800
+  ],
   "cover-sso-keycloak-symfony": [
     400,
     800
@@ -860,6 +876,10 @@
     800
   ],
   "cover-technical-debt": [
+    400,
+    800
+  ],
+  "cover-tests-charge-api-symfony": [
     400,
     800
   ],
