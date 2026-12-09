@@ -1,0 +1,146 @@
+---
+title: "Claude Code Persistent Memory: from CLAUDE.md to the LLM Wiki"
+date: "2026-11-27"
+author: "Romain Brillant"
+category: "AI"
+excerpt: "CLAUDE.md, rules, auto memory and Karpathy's LLM Wiki: how to give Claude Code a durable memory on a Symfony project, and what must never go into it."
+image: "/images/blog/cover-claude-code-persistent-memory.webp"
+translationOf: "memoire-persistante-claude-code-llm-wiki"
+faq:
+  - question: "Does Claude Code remember previous conversations?"
+    answer: "No. Every session starts with an empty context. What persists are files: the CLAUDE.md files written by the team and the auto memory notes written by Claude. They are read again at the start of every session."
+  - question: "What is the difference between CLAUDE.md and auto memory?"
+    answer: "CLAUDE.md contains instructions that you write and share with the team through the repository. Auto memory contains notes that Claude writes itself from your corrections and preferences. It stays on your machine and is not versioned."
+  - question: "Does the LLM Wiki replace a RAG?"
+    answer: "For a personal or team knowledge base of reasonable size, it can be enough: the model consolidates knowledge once instead of searching for it on every question. For large volumes or data that changes continuously, a RAG remains more suitable."
+  - question: "Can you store secrets in Claude Code's memory?"
+    answer: "No. These files are read in every session and end up in the context sent to the model. A password, an API key or personal data have no place there."
+updatedAt: "2026-11-27"
+translatedFromUpdatedAt: "2026-11-27"
+---
+
+Every Claude Code session starts with an empty context. The conventions explained the day before, the trap discovered during a Doctrine migration, the test command that only works with one specific option: everything is forgotten. For the assistant to stay useful on a project that lasts for months, it needs a memory. And in Claude Code, that memory is made of simple markdown files.
+
+This article presents the mechanisms built into Claude Code, then the "LLM Wiki" pattern proposed by Andrej Karpathy, which pushes the same idea much further. If you are new to the tool, start with our guide to [getting up to speed with Claude Code](/en/article/claude-code-upskilling), which lays the foundations of the CLAUDE.md file.
+
+## Claude Code's Native Memory
+
+According to the [official documentation](https://code.claude.com/docs/en/memory), Claude Code relies on two complementary systems, both loaded at the start of every session: the CLAUDE.md files, written by the team, and auto memory, written by Claude. In both cases, this is context that the model follows, not an enforced configuration: to block an action no matter what, you have to use a hook.
+
+### CLAUDE.md at Several Levels
+
+A project does not have a single CLAUDE.md, but a stack of files read from the most general to the most specific:
+
+| Level | Location | Purpose |
+|---|---|---|
+| Organization | `/etc/claude-code/CLAUDE.md` (Linux) | Rules imposed on the whole company |
+| User | `~/.claude/CLAUDE.md` | Personal preferences, all projects |
+| Project | `./CLAUDE.md` or `./.claude/CLAUDE.md` | Conventions shared through Git |
+| Local | `./CLAUDE.local.md` | Personal notes, outside the repository |
+
+Claude also reads the CLAUDE.md files of parent directories, and loads those of subfolders only when it works on a file located there. On a Symfony monorepo with a separate front end, each part can therefore have its own instructions.
+
+The documentation recommends staying under 200 lines per file. Imports let you split a large CLAUDE.md: a line `@docs/architecture.md` inserts the content of another file, up to four levels of nesting according to the same documentation. Be careful, an import does not save context: the imported file is loaded at the same time as the file that imports it. To really lighten startup, you need to use targeted rules.
+
+### Targeted Rules with .claude/rules
+
+The `.claude/rules/` folder accepts one markdown file per topic: `tests.md`, `doctrine.md`, `api.md`. Without frontmatter, a rule is loaded at startup like the project's CLAUDE.md. With a `paths` field, it is only loaded when Claude touches the relevant files:
+
+```markdown
+---
+paths:
+  - "src/Domain/**/*.php"
+---
+
+The domain does not depend on any Symfony or Doctrine class.
+Domain entities have no ORM attributes or annotations.
+```
+
+It is the right place for rules that only concern one layer, such as keeping the domain isolated in a hexagonal architecture. The context stays light as long as Claude works elsewhere.
+
+### Auto Memory: Claude's Notes
+
+The second system works the other way around. When you correct Claude ("no, we run tests with `make test`, not `phpunit`"), it can record it itself. These notes are classified into four types (`user`, `feedback`, `project`, `reference`) and stored on your machine:
+
+```text
+~/.claude/projects/<project>/memory/
+├── MEMORY.md            index loaded at startup
+├── feedback_tests.md    note read on demand
+└── project_migration.md
+```
+
+The `MEMORY.md` file serves as an index. Only its first 200 lines or 25 KB, whichever limit is reached first, are loaded at the start of the session. The detailed notes are only read when Claude needs them. This organization into an index and notes is exactly that of the LLM Wiki, as we will see.
+
+A few limits to know: auto memory is specific to a machine and is not shared with the team, it is not passed on to subagents, and the `/memory` command lets you view, edit or disable it. For a rule that must apply to the whole team, you therefore need to copy it into the project's CLAUDE.md.
+
+## Andrej Karpathy's LLM Wiki
+
+Andrej Karpathy published a short document, the [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f), which describes a way to build a knowledge base with an LLM. It starts from an observation about classic RAG: for every question, the model searches for chunks in the raw documents and rebuilds its answer. Nothing accumulates from one question to the next.
+
+His proposal: ask the LLM to progressively build and maintain a wiki, that is, a set of linked markdown files, placed between you and your sources. Knowledge is consolidated once, then updated, instead of being rediscovered every time.
+
+### Three Layers
+
+- **Raw sources**: articles, documentation, meeting notes, data files. The LLM reads them but never modifies them.
+- **The wiki**: pages written and maintained by the LLM, with summaries, pages per concept or entity, comparisons, an index and a log.
+- **The schema**: an instruction file, typically a CLAUDE.md, which explains to the LLM how the wiki is organized and which steps to follow.
+
+### Three Operations
+
+- **Ingest**: when a new source arrives, the LLM reads it, discusses it with you, writes a summary page, then updates the index and the relevant pages.
+- **Query**: you ask a question, the LLM searches the wiki and answers by citing the pages used. A good answer can itself become a new page.
+- **Lint**: periodically, the LLM rereads the wiki to spot contradictions, outdated information and orphan pages.
+
+A `log.md` file, to which lines are only appended, keeps a chronological trace of these operations. Karpathy sums up the role of each with an image: Obsidian is the editor, the LLM is the programmer, and the wiki is the codebase.
+
+## Applying the Pattern to a Symfony Project
+
+The LLM Wiki was designed for personal notes, but it adapts very well to the knowledge of a project: what is neither in the code nor in the Git history, and gets lost when a developer leaves the team. Architecture decisions, production incidents, a client's specificities, the traps of a version upgrade.
+
+One possible layout in the repository:
+
+```text
+docs/wiki/
+├── index.md           one line per page, loaded first
+├── log.md             log of additions and checks
+├── decisions/         one page per architecture decision
+├── incidents/         one page per incident and its cause
+└── domain/            business vocabulary and the client's rules
+```
+
+The project's CLAUDE.md then describes how the wiki works:
+
+```markdown
+## Project wiki
+
+- Before a task, read docs/wiki/index.md and the pages related to the topic.
+- After an architecture decision or an incident, propose a page
+  in docs/wiki/ and add it to the index.
+- Never copy a secret, a password or personal data.
+- Add a dated line to docs/wiki/log.md for every change.
+```
+
+Unlike auto memory, this wiki is versioned: it goes through code review like everything else, and the whole team benefits from it, humans included. It complements well the [Claude Code skills](/en/article/claude-code-skills-symfony-team), which describe procedures, whereas the wiki describes knowledge. When the volume becomes too large to be reread file by file, an [MCP server](/en/article/mcp-servers-claude-code-symfony) or a [RAG with Symfony AI and Doctrine](/en/article/rag-symfony-ai-doctrine) takes over.
+
+## Limits and Precautions
+
+### Context Is Not Free
+
+Everything loaded at startup takes up the model's context, in every session. A 600-line CLAUDE.md or an index that lists every file of the project is expensive and dilutes the important instructions. Keep the files loaded at startup short, and point to pages read on demand. [Token reducers for AI assistants](/en/article/reduce-ai-assistant-tokens) also help keep some headroom.
+
+### A Memory Can Be Wrong
+
+A note written three months ago can describe a class that has since been renamed or a decision that was abandoned. The model then risks following wrong information with confidence. The LLM Wiki's lint pass is there precisely for that: schedule it, for example before each production release, and delete without regret what is no longer true.
+
+### Nothing Sensitive in Memory
+
+These files are read again in every session and sent to the model along with the rest of the context. A password, an API key or a client's personal data have no place there, whether in CLAUDE.md, in auto memory or in the wiki. Secrets have their own tools, presented in our article on [secrets management with Symfony Secrets, SOPS or Vault](/article/gestion-secrets-symfony-sops-vault) (in French).
+
+## Conclusion
+
+Claude Code's memory is nothing magical: it is markdown files read again in every session. CLAUDE.md and rules carry the team's instructions, auto memory retains your corrections, and Karpathy's LLM Wiki pattern shows how to turn these files into a real knowledge base for the project. The most important thing is not the tool but the discipline: short files at startup, detailed pages on demand, regular checks and no sensitive data.
+
+## Going Further
+
+- [Which AI assistant to choose for coding?](/en/article/best-ai-coding-assistant-2026), comparing Claude Code with other assistants
+- [Isolating Claude Code in a sandbox with sbx](/article/sbx-run-claude-symfony-node-sandbox) (in French), limiting what the agent can read and run

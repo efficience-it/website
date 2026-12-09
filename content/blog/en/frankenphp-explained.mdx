@@ -54,7 +54,7 @@ By building on Caddy instead of rewriting an HTTP server, FrankenPHP inherits a 
 
 ## Worker Mode: A Break From the Share-Nothing Model
 
-Worker mode is FrankenPHP's most significant contribution. In this mode, the PHP application is initialized only once, when the server starts. The Symfony or Laravel service container, compiled routes, configuration files and Doctrine metadata stay loaded in memory and are reused for every incoming request.
+Worker mode is FrankenPHP's most significant contribution. In this mode, the PHP application is initialized only once, when the server starts. The Symfony or Laravel service container, compiled routes, configuration files and Doctrine metadata stay loaded in memory and are reused for every incoming request. This mode requires watching the state kept between two requests: see how to [avoid state leaks in Symfony](/en/article/frankenphp-worker-mode-symfony-state-leaks).
 
 The measured gain is substantial. Benchmarks show response times three to five times lower than PHP-FPM on Symfony or Laravel applications. On a typical REST API, processing time drops from 15-20 ms to 3-5 ms per request, since bootstrapping runs only once.
 

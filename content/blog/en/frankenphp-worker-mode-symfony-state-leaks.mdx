@@ -1,0 +1,154 @@
+---
+title: "FrankenPHP Worker Mode: Avoiding State Leaks in Symfony"
+date: "2026-12-11"
+author: "Louis-Arnaud Catoire"
+category: "Symfony"
+excerpt: "FrankenPHP worker mode keeps Symfony in memory between requests. How to detect and fix state leaks: ResetInterface, chained-request tests, auditing with Igor-PHP, monitoring and a checklist."
+image: "/images/blog/cover-frankenphp-worker-mode-state-leaks.webp"
+translationOf: "mode-worker-frankenphp-symfony-fuites-etat"
+faq:
+  - question: "What is a state leak in worker mode?"
+    answer: "In worker mode, the application stays in memory and handles several requests with the same objects. A state leak happens when data from one request survives and becomes visible during the next: a retained user, an in-memory cache, a counter, a growing array. The consequences range from a strange bug to a confidentiality breach."
+  - question: "Does Symfony automatically reset my services?"
+    answer: "Only those that ask for it. Services that implement ResetInterface are reset between two requests through the kernel.reset mechanism. A stateful service that does not implement it, a static property or a homemade singleton are not reset: it is up to you to handle them."
+  - question: "How do you detect these leaks before production?"
+    answer: "By combining three means: a static audit of the code, such as the one done by Igor-PHP, tests that chain several requests on the same kernel and check that nothing contaminates the next one, and memory monitoring in pre-production under a realistic load."
+  - question: "Should you restart workers periodically?"
+    answer: "It is a useful safety net against slow memory growth, for example with a limit on the number of requests per worker. But it is not a fix: a state leak that exposes one user's data to another is fixed in the code, not by a restart."
+updatedAt: "2026-12-11"
+translatedFromUpdatedAt: "2026-12-11"
+---
+
+FrankenPHP worker mode loads the application once, then keeps it in memory to handle the following requests. The performance gain is real: no more kernel boot on every request. Our article on [what FrankenPHP is](/en/article/frankenphp-explained) presents the server; this one covers running worker mode in production, and more precisely its main trap: state that survives from one request to the next.
+
+## The Principle and Its Downside
+
+In the classic model, PHP starts from scratch on every request: everything in memory disappears with it. In worker mode, the boot script loops over requests, and the objects of the service container stay alive. The FrankenPHP documentation specifies that superglobals and `php://input` are reset on every request, but not your own objects.
+
+Since Symfony 7.4, FrankenPHP worker mode is supported natively; for older versions, the `runtime/frankenphp-symfony` package of the Runtime component bridges the gap. The [dedicated FrankenPHP page](https://frankenphp.dev/docs/symfony/) describes the configuration, with a `worker ./public/index.php` directive in the Caddyfile.
+
+## Where State Leaks Hide
+
+- **Stateful services.** A service that accumulates data in a property: a counter, an array of results, a homemade cache.
+- **Static properties and variables.** They live as long as the process.
+- **Singletons and registries.** A homemade "get instance" never resets by itself.
+- **In-memory caches** with no limit or invalidation.
+- **Connections.** A connection to the database or to a remote service keeps a state and can expire between two requests.
+- **The authenticated user kept by mistake.** This is the most serious case: if a service keeps the current user in a property, the next request, from another user, can inherit it. It is then a security flaw, not a simple bug. Our article on [understanding vulnerabilities to protect yourself better](/en/article/cve-vulnerability-management) recalls how these defects turn into vulnerabilities.
+
+### A Typical Example
+
+```php
+final class RequestStats
+{
+    private array $seen = [];
+
+    public function track(string $path): int
+    {
+        $this->seen[] = $path;
+
+        return count($this->seen);
+    }
+}
+```
+
+In classic operation, `track()` always returns 1: the object is recreated on every request. In worker mode, it returns 1, then 2, then 3, and the array grows endlessly. It is both contamination between requests and a memory leak.
+
+## How Symfony Resets State
+
+Symfony provides a dedicated mechanism: the `ResetInterface` interface and the `kernel.reset` tag. According to the [tags documentation](https://symfony.com/doc/current/reference/dic_tags.html), a service tagged `kernel.reset` has its reset method called between two requests. With autoconfiguration, implementing the interface is enough:
+
+```php
+use Symfony\Contracts\Service\ResetInterface;
+
+final class RequestStats implements ResetInterface
+{
+    private array $seen = [];
+
+    public function track(string $path): int
+    {
+        $this->seen[] = $path;
+
+        return count($this->seen);
+    }
+
+    public function reset(): void
+    {
+        $this->seen = [];
+    }
+}
+```
+
+Symfony and its bundles, including Doctrine, already reset their own services. What this mechanism does not cover: your static properties, homemade singletons, static local variables, connections that expire and anything you store outside the container. Those require an explicit fix.
+
+## Detecting Before Production
+
+### Static Audit with Igor-PHP
+
+[Igor-PHP](https://github.com/igor-php/igor-php) is a static analysis tool designed for FrankenPHP worker mode. According to its repository, it is written in Go, under the MIT license, and it is still at version 0.x, so it evolves quickly. It notably detects property mutations on shared services, static properties, calls to `exit()` or `die()`, superglobals and destructors on shared services.
+
+You install it as a development dependency:
+
+```bash
+composer require --dev igor-php/igor-php
+vendor/bin/igor-php .
+```
+
+The repository recommends enabling the provided Symfony bundle: it gives the tool the real map of the container's services, which reduces false positives and lets it ignore services already tagged `kernel.reset`. It exits with code 1 on error, which suits a CI step. The tool is deliberately strict: treat its alerts as leads to investigate, with the option of ignoring a justified case through a dedicated comment or attribute. A young tool, to evaluate yourself before trusting it with a blocking check.
+
+### Chained-Request Tests
+
+A static audit does not see everything. Complete it with a functional test that sends several requests in a row on the same kernel and checks that no data passes from one to the other:
+
+```php
+public function testStateDoesNotLeakBetweenRequests(): void
+{
+    $client = static::createClient();
+    $client->disableReboot();
+
+    $client->request('GET', '/stats');
+    $first = $client->getResponse()->getContent();
+
+    $client->request('GET', '/stats');
+    $second = $client->getResponse()->getContent();
+
+    self::assertSame($first, $second);
+}
+```
+
+`disableReboot()` prevents the kernel from being restarted between two requests of the test client, which brings the test closer to how a worker behaves. Write this kind of test for every sensitive spot: authentication, shopping cart, tenant context, anything that depends on the current user. Like any new rule, it must fail before the fix.
+
+## The Usual Fixes
+
+- **Implement `ResetInterface`** on services that keep a state, and clear what they accumulate.
+- **Remove persistent state**: replace a static property with an injected service, and a homemade singleton with a container service.
+- **Limit in-memory caches** with a maximum size or delegate them to a dedicated cache. Our article on [caching](/en/article/caching-guide-web-applications) helps you choose the right level.
+- **Never store the current user** in a service: read it from the security layer whenever you need it.
+- **Manage connections**: check that they are still valid or plan for reconnection.
+- **Avoid `exit()` and `die()`**: they stop the whole worker, not just the request.
+
+## Monitoring in Production
+
+Even clean code deserves monitoring:
+
+- **Memory per worker**, observed over time: a curve that rises and never comes back down signals a leak.
+- **A periodic worker restart**, for example by limiting the number of requests a worker handles before restarting (the documentation mentions a `MAX_REQUESTS` variable). It is a safety net, not a remedy.
+- **Metrics** on workers and response times, with alerts on errors and abnormal restarts.
+- **A progressive rollout**, shifting part of the traffic first.
+
+A defect that only shows up under load is a real resilience concern: think of including it in the scenarios described in our article on [digital resilience and DORA](/en/article/dora-symfony-resilience).
+
+## Checklist Before the Switch
+
+1. The project runs in worker mode in a pre-production environment, under a realistic load.
+2. No stateful service without `ResetInterface` or a written justification.
+3. No static property or homemade singleton, except in an explicitly analyzed case.
+4. The current user is stored nowhere outside the security layer.
+5. A chained-request test covers the sensitive journeys.
+6. The static audit passes in CI, with a list of justified exceptions.
+7. Worker memory is monitored, with a periodic restart as a safety net.
+8. A return to classic mode is ready if a problem appears.
+
+## Key Takeaways
+
+Worker mode speeds up Symfony by keeping the application in memory, and that is precisely what creates state leaks. Symfony can reset services that implement `ResetInterface`, but not your static properties or your singletons. Combine static auditing, chained-request tests and memory monitoring, fix in the code rather than through restarts, and run through the checklist before switching.
