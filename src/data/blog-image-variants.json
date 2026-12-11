@@ -926,5 +926,9 @@
   "cover-why-symfony": [
     400,
     800
+  ],
+  "cover-zizmorify-github-actions": [
+    400,
+    800
   ]
 }
