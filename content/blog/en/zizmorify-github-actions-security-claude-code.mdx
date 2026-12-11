@@ -1,0 +1,107 @@
+---
+title: "zizmorify: Securing GitHub Actions Workflows with a Claude Code Skill"
+date: "2026-12-11"
+updatedAt: "2026-12-11"
+author: "Romain Brillant"
+category: "Security"
+excerpt: "Unpinned actions, overly broad permissions, a token left behind on the runner: zizmorify, the Claude Code skill by Jordi Boggiano, plugs zizmor into a repository and fixes every finding. We applied it to the repository of this website."
+image: "/images/blog/cover-zizmorify-github-actions.webp"
+proficiencyLevel: "Intermediate"
+translationOf: "zizmorify-securiser-workflows-github-actions"
+translatedFromUpdatedAt: "2026-12-11"
+faq:
+  - question: "What is zizmorify?"
+    answer: "A Claude Code skill published by Jordi Boggiano (Seldaek), the creator of Composer. It adds a workflow that runs zizmor in pedantic mode, configures Dependabot with a 7-day cooldown, then fixes every zizmor finding in the existing workflows one by one, without ever suppressing them."
+  - question: "Do GitHub Actions have to be pinned by SHA?"
+    answer: "It is the only way to be sure the executed code does not change: a tag such as v7 can be moved to another commit, as happened in the tj-actions/changed-files attack in March 2025. The trade-off is that SHAs are unreadable and need a tool like Dependabot to stay up to date. A version (@v7) remains a defensible choice for official actions, as long as it is a deliberate one."
+  - question: "Can zizmor be used without Claude Code?"
+    answer: "Yes. zizmor is a standalone command-line tool that installs with pipx, uv or cargo. zizmorify only automates the fixes. You can run zizmor yourself and apply the fixes by hand, which is what we did before testing the skill."
+---
+
+A GitHub Actions workflow runs third-party code with access to the repository's secrets. A single `uses:` line is enough to trust an action written by someone else, on every push. Checking these workflows is what [zizmor](https://docs.zizmor.sh/audits/) is for: a static analyzer dedicated to GitHub Actions. And fixing its findings without spending a day on it is why Jordi Boggiano, also known as Seldaek, the creator of Composer, published [zizmorify](https://github.com/Seldaek/zizmorify): a Claude Code skill that plugs zizmor into a repository and fixes everything it finds. We applied it to the repository of this website, which has eight workflows. Here is what it does, what it changed, and the debate it raises.
+
+## Why workflows are a target
+
+A supply chain attack does not have to go through an npm or Composer dependency. In March 2025, the `tj-actions/changed-files` action, used by more than 23,000 repositories, was compromised: the attacker moved its tags to a malicious commit that wrote pipeline secrets to the build logs. [CISA](https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066) tracked the incident as CVE-2025-30066. Every repository that referenced the action by a tag, such as `@v45`, ran the malicious code without changing anything.
+
+It is the same logic as for [vulnerabilities tracked by a CVE](/en/article/cve-vulnerability-management) in application code, with one difference: a workflow runs with a GitHub token, and sometimes with deployment keys. It is also a compliance topic, since the Cyber Resilience Act and the [NIS2 directive](/en/article/nis2-symfony-compliance) require control over the software production chain, not only over the shipped code.
+
+## zizmor: what it detects
+
+zizmor reads the `.github/workflows/*.yml` and `dependabot.yml` files without running anything. It ranks its findings by severity and offers several levels of strictness, including the `pedantic` mode, the strictest one. The most common findings:
+
+- **`unpinned-uses`**: an action referenced by a tag or a branch rather than by a commit SHA. This is exactly what caught the users of tj-actions.
+- **`excessive-permissions`**: a workflow that inherits the default permissions or grants write access to all its jobs.
+- **`artipacked`**: by default, `actions/checkout` leaves the GitHub token in the runner's Git configuration, where a later step or an artifact can pick it up.
+- **`template-injection`**: a `${{ ... }}` expression inserted directly into a `run:` block, which allows shell commands to be injected through a PR title or a branch name.
+- **`dependabot-cooldown`**: Dependabot proposes new versions as soon as they are released, leaving no time to spot a compromised one.
+
+Some checks, such as looking up actions known to be vulnerable, query the GitHub API and need a token. Without a token, zizmor runs with `--offline`.
+
+## zizmorify: a skill that fixes instead of listing
+
+A Claude Code skill is a folder of instructions that the agent loads when it needs it, like the ones we describe in our article on [Claude Code skills for a Symfony team](/en/article/claude-code-skills-symfony-team). zizmorify is installed by cloning the repository into `~/.claude/skills/`, then runs with the `/add-zizmor` command.
+
+Its `SKILL.md` file describes a precise procedure:
+
+1. create a branch from the main branch;
+2. add a `zizmor.yml` workflow that runs zizmor in `pedantic` mode whenever a workflow changes;
+3. add or complete `dependabot.yml` with a 7-day `cooldown`;
+4. run zizmor and fix each finding, then run it again until it reports "No findings to report";
+5. make two commits, then open the pull request, or stop and hand over if the `gh` tool is not available.
+
+The skill also enforces strict rules. It forbids suppressing a finding with a `zizmor: ignore` comment: every finding must be fixed with a real value. It pins each action to the SHA of its **latest** release, with a comment giving the exact tag, for example `# v7.0.1`. It only comments what is not obvious: a write permission gets a justification comment, a `contents: read` does not. Finally, it must not change what a workflow does beyond what the finding requires.
+
+## What it changed in our repository
+
+We followed the skill's procedure on a copy of this website's repository, in `pedantic` mode and offline. Before, zizmor reported **44 findings, 30 of them high severity**:
+
+- 27 unpinned actions (`unpinned-uses`);
+- 6 checkouts that kept the token (`artipacked`);
+- 5 overly broad permissions and 3 undocumented permissions;
+- 2 Dependabot configurations without a cooldown;
+- 1 workflow without a concurrency limit.
+
+After the skill's two commits, zizmor reports nothing. The change touches 8 files, with 94 lines added and 33 removed. For example, the deployment workflow granted publishing rights to all its jobs. The skill moved them to the only job that publishes the site, with a comment:
+
+```yaml
+deploy:
+  name: "Pages"
+  needs: build
+  runs-on: ubuntu-latest
+  permissions:
+    pages: write # publie le site sur GitHub Pages
+    id-token: write # jeton OIDC exigé par deploy-pages
+```
+
+The most interesting case is the test workflow. It pushes a coverage badge to the `gh-pages` branch, so it needs the token after the checkout. Instead of ignoring the finding, the skill explicitly writes `persist-credentials: true # le job pousse le badge sur gh-pages`. The finding disappears, and the choice is documented for the next reader.
+
+Before testing the skill, we had done the same work by hand. The two results are similar, but the skill goes further on three points: it pins to the exact version rather than the major version, it comments every sensitive permission, and it adds the zizmor workflow that prevents regressions. That last point matters most: without a CI check, the first action a colleague adds brings a finding back.
+
+As with any code produced by an agent, the result has to be reviewed before it is merged: a deployment workflow changed by mistake breaks the release to production.
+
+## SHA or version: the real debate
+
+zizmorify pins everything by SHA. This is what zizmor and GitHub recommend, and it is the only protection against a moved tag. But when we proposed these changes internally, the answer was blunt: hashes are not maintainable. A line like this one cannot be read at a glance:
+
+```yaml
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+Both positions can be defended.
+
+**For SHAs**: the executed code cannot change without a change to the repository, visible in review. Dependabot can update a SHA and its version comment at the same time, which removes a good part of the manual maintenance.
+
+**For versions**: `@v7` is readable at once and receives the v7 fixes without any action. For actions published by GitHub itself, such as `actions/checkout` or `actions/setup-node`, the risk of a moved tag is lower than for an action maintained by a single person.
+
+A common compromise is to pin third-party actions by SHA and keep versions for GitHub's official actions. zizmor allows this setting in its configuration file. zizmorify does not: it aims for zero findings in `pedantic` mode, with no exception. That is its strength on a project starting from scratch, and its limit on a project that has already made its choices.
+
+The Dependabot cooldown is less debatable. Since July 2026, GitHub applies a [3-day cooldown](https://github.blog/changelog/2026-07-14-dependabot-version-updates-introduce-default-package-cooldown/) by default before proposing a new version. The skill raises it to 7 days: most compromised releases are spotted and pulled within a few days, and a week's wait does not get in the way of routine updates. Security updates are not affected by this cooldown.
+
+## When to use it
+
+zizmorify is useful on a repository that has never been audited: in one pass, you get clean workflows, a CI check and a consistent Dependabot configuration. It saves time on repetitive work, pinning some thirty actions, where a copy-paste mistake easily goes unnoticed.
+
+On the other hand, it requires Claude Code, and ideally an authenticated `gh` tool to read the CI results. Without them, nothing prevents you from running zizmor yourself and following the same procedure by hand: the `SKILL.md` reads like a good hardening checklist. It also complements careful secrets management: a well-stored secret is useless if a workflow leaks it.
+
+In any case, the SHA-or-version decision should be made as a team before running the skill, not discovered in the pull request.

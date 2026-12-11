@@ -1,0 +1,105 @@
+---
+title: "zizmorify : sécuriser ses workflows GitHub Actions avec un skill Claude Code"
+date: "2026-12-11"
+updatedAt: "2026-12-11"
+author: "Romain Brillant"
+category: "Sécurité"
+excerpt: "Actions non épinglées, permissions trop larges, jeton qui traîne sur le runner : zizmorify, le skill Claude Code de Jordi Boggiano, branche zizmor sur un dépôt et corrige toutes ses alertes. Nous l'avons appliqué au dépôt de ce site."
+image: "/images/blog/cover-zizmorify-github-actions.webp"
+proficiencyLevel: "Intermediate"
+faq:
+  - question: "Qu'est-ce que zizmorify ?"
+    answer: "Un skill Claude Code publié par Jordi Boggiano (Seldaek), le créateur de Composer. Il ajoute à un dépôt un workflow qui lance zizmor en mode pedantic, configure Dependabot avec un délai de 7 jours, puis corrige une à une toutes les alertes de zizmor dans les workflows existants, sans jamais les masquer."
+  - question: "Faut-il forcément épingler ses actions GitHub par SHA ?"
+    answer: "C'est la seule façon d'être sûr que le code exécuté ne change pas : un tag comme v7 peut être déplacé vers un autre commit, comme lors de l'attaque de tj-actions/changed-files en mars 2025. En contrepartie, les SHA sont illisibles et demandent un outil comme Dependabot pour rester à jour. Une version (@v7) reste un choix défendable pour des actions officielles, à condition de l'assumer."
+  - question: "Peut-on utiliser zizmor sans Claude Code ?"
+    answer: "Oui. zizmor est un outil en ligne de commande indépendant, qui s'installe avec pipx, uv ou cargo. zizmorify ne fait qu'automatiser les corrections. On peut lancer zizmor soi-même et appliquer les corrections à la main, ce que nous avons fait avant de tester le skill."
+---
+
+Un workflow GitHub Actions exécute du code tiers avec accès aux secrets du dépôt. Une seule ligne `uses:` suffit pour faire confiance à une action écrite par quelqu'un d'autre, à chaque push. C'est pour vérifier ces workflows qu'existe [zizmor](https://docs.zizmor.sh/audits/), un analyseur statique dédié à GitHub Actions. Et c'est pour en corriger les alertes sans y passer une journée que Jordi Boggiano, alias Seldaek, le créateur de Composer, a publié [zizmorify](https://github.com/Seldaek/zizmorify) : un skill Claude Code qui branche zizmor sur un dépôt et corrige tout ce qu'il trouve. Nous l'avons appliqué au dépôt de ce site, qui compte huit workflows : voici ce qu'il fait, ce qu'il a changé, et le débat qu'il soulève.
+
+## Pourquoi les workflows sont une cible
+
+Une attaque sur la chaîne d'approvisionnement ne passe pas forcément par une dépendance npm ou Composer. En mars 2025, l'action `tj-actions/changed-files`, utilisée par plus de 23 000 dépôts, a été compromise : l'attaquant a déplacé ses tags vers un commit malveillant qui écrivait les secrets des pipelines dans les journaux de build. Le [CISA](https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066) a suivi l'incident sous le nom CVE-2025-30066. Tous les dépôts qui référençaient l'action par un tag, comme `@v45`, ont exécuté le code piégé sans avoir rien modifié.
+
+C'est la même logique que pour les [failles référencées par une CVE](/article/cve-comprendre-les-failles-pour-mieux-se-proteger) dans le code applicatif, avec une différence : un workflow tourne avec un jeton GitHub, et parfois avec des clés de déploiement. C'est aussi un sujet de conformité, puisque le [Cyber Resilience Act](/article/cyber-resilience-act-php-symfony) et la [directive NIS2](/article/conformite-nis2-application-symfony) demandent de maîtriser sa chaîne de production logicielle, pas seulement le code livré.
+
+## zizmor : ce qu'il détecte
+
+zizmor lit les fichiers `.github/workflows/*.yml` et `dependabot.yml` sans rien exécuter. Il classe ses alertes par gravité et propose plusieurs niveaux d'exigence, dont le mode `pedantic`, le plus strict. Les alertes les plus fréquentes :
+
+- **`unpinned-uses`** : une action référencée par un tag ou une branche plutôt que par le SHA d'un commit. C'est exactement ce qui a piégé les utilisateurs de tj-actions.
+- **`excessive-permissions`** : un workflow qui hérite des permissions par défaut ou qui accorde des droits en écriture à tous ses jobs.
+- **`artipacked`** : `actions/checkout` laisse par défaut le jeton GitHub dans la configuration Git du runner, où une étape suivante ou un artefact peut le récupérer.
+- **`template-injection`** : une expression `${{ ... }}` insérée directement dans un bloc `run:`, qui permet d'injecter des commandes shell via un titre de PR ou un nom de branche.
+- **`dependabot-cooldown`** : Dependabot propose les nouvelles versions dès leur sortie, sans laisser le temps de repérer une version piégée.
+
+Certaines vérifications, comme la recherche d'actions connues pour être vulnérables, interrogent l'API GitHub et demandent un jeton. Sans jeton, on lance zizmor avec `--offline`.
+
+## zizmorify : un skill qui corrige au lieu de lister
+
+Un skill Claude Code est un dossier d'instructions que l'agent charge quand il en a besoin, comme ceux que nous décrivons dans notre article sur les [skills Claude Code pour une équipe Symfony](/article/skills-claude-code-equipe-symfony). zizmorify s'installe en clonant le dépôt dans `~/.claude/skills/`, puis se lance avec la commande `/add-zizmor`.
+
+Son fichier `SKILL.md` décrit une procédure précise :
+
+1. créer une branche à partir de la branche principale ;
+2. ajouter un workflow `zizmor.yml` qui lance zizmor en mode `pedantic` à chaque modification d'un workflow ;
+3. ajouter ou compléter `dependabot.yml` avec un délai (`cooldown`) de 7 jours ;
+4. lancer zizmor et corriger chaque alerte, puis relancer jusqu'à obtenir « No findings to report » ;
+5. faire deux commits, puis ouvrir la pull request, ou s'arrêter et laisser la main si l'outil `gh` n'est pas disponible.
+
+Le skill impose aussi des règles strictes. Il interdit de masquer une alerte avec un commentaire `zizmor: ignore` : chaque alerte doit être corrigée avec une vraie valeur. Il épingle chaque action sur le SHA de sa **dernière** version publiée, avec un commentaire qui reprend le tag exact, par exemple `# v7.0.1`. Il ne commente que ce qui n'est pas évident : une permission en écriture est justifiée en commentaire, un `contents: read` ne l'est pas. Enfin, il ne doit pas changer le comportement d'un workflow au-delà de ce que demande l'alerte.
+
+## Ce qu'il a changé sur notre dépôt
+
+Nous avons suivi la procédure du skill sur une copie du dépôt de ce site, en mode `pedantic` et hors ligne. Avant, zizmor relevait **44 alertes, dont 30 de gravité haute** :
+
+- 27 actions non épinglées (`unpinned-uses`) ;
+- 6 checkouts qui gardaient le jeton (`artipacked`) ;
+- 5 permissions trop larges et 3 permissions sans commentaire ;
+- 2 configurations Dependabot sans délai ;
+- 1 workflow sans limite de concurrence.
+
+Après les deux commits du skill, zizmor n'affiche plus rien. Le changement touche 8 fichiers, pour 94 lignes ajoutées et 33 supprimées. Par exemple, le workflow de déploiement accordait les droits de publication à tous ses jobs. Le skill les a déplacés dans le seul job qui publie le site, avec un commentaire :
+
+```yaml
+deploy:
+  name: "Pages"
+  needs: build
+  runs-on: ubuntu-latest
+  permissions:
+    pages: write # publie le site sur GitHub Pages
+    id-token: write # jeton OIDC exigé par deploy-pages
+```
+
+Le cas le plus intéressant est celui du workflow de tests. Il pousse un badge de couverture sur la branche `gh-pages`, et a donc besoin du jeton après le checkout. Plutôt que d'ignorer l'alerte, le skill écrit explicitement `persist-credentials: true # le job pousse le badge sur gh-pages`. L'alerte disparaît, et le choix est documenté pour le prochain lecteur.
+
+Avant de tester le skill, nous avions fait le même travail à la main. Les deux résultats se ressemblent, mais le skill va plus loin sur trois points : il épingle sur la version exacte plutôt que sur la version majeure, il commente chaque permission sensible, et il ajoute le workflow zizmor qui empêche les régressions. Ce dernier point compte le plus : sans contrôle en CI, la première action ajoutée par un collègue réintroduit une alerte.
+
+Comme pour tout code produit par un agent, le résultat se relit avant d'être fusionné. Les [garde-fous que nous appliquons à la relecture du code d'un agent IA](/article/relire-code-agent-ia-process-garde-fous) valent aussi ici : un workflow de déploiement modifié par erreur casse la mise en production.
+
+## SHA ou version : le vrai débat
+
+zizmorify épingle tout par SHA. C'est la recommandation de zizmor et de GitHub, et c'est la seule protection contre un tag déplacé. Mais quand nous avons proposé ces changements en interne, la réponse a été directe : les hash ne sont pas maintenables. Une ligne comme celle-ci ne se lit pas d'un coup d'œil :
+
+```yaml
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+Les deux positions se défendent.
+
+**Pour les SHA** : le code exécuté ne peut plus changer sans une modification du dépôt, visible en revue. Dependabot sait mettre à jour un SHA et son commentaire de version en même temps, ce qui retire une bonne partie de la maintenance manuelle.
+
+**Pour les versions** : `@v7` se lit immédiatement et reçoit les correctifs de la v7 sans intervention. Pour des actions publiées par GitHub lui-même, comme `actions/checkout` ou `actions/setup-node`, le risque d'un tag déplacé est plus faible que pour une action maintenue par une seule personne.
+
+Un compromis courant consiste à épingler par SHA les actions tierces et à garder des versions pour les actions officielles de GitHub. zizmor permet ce réglage dans son fichier de configuration. zizmorify, lui, ne le fait pas : il vise zéro alerte en mode `pedantic`, sans exception. C'est sa force sur un projet qui part de rien, et sa limite sur un projet qui a déjà fait ses choix.
+
+Le délai Dependabot pose moins de débat. Depuis juillet 2026, GitHub applique par défaut un [délai de 3 jours](https://github.blog/changelog/2026-07-14-dependabot-version-updates-introduce-default-package-cooldown/) avant de proposer une nouvelle version. Le skill le porte à 7 jours : la plupart des versions piégées sont repérées et retirées en quelques jours, et une semaine d'attente ne gêne pas les mises à jour courantes. Les alertes de sécurité, elles, ne sont pas concernées par ce délai.
+
+## Quand l'utiliser
+
+zizmorify est utile sur un dépôt qui n'a jamais été audité : en une passe, on obtient des workflows propres, un contrôle en CI et une configuration Dependabot cohérente. Il fait gagner du temps sur un travail répétitif, l'épinglage d'une trentaine d'actions, où une faute de copier-coller passe vite inaperçue.
+
+Il demande en revanche Claude Code, et idéalement l'outil `gh` authentifié pour lire les résultats de la CI. Sans eux, rien n'empêche de lancer zizmor soi-même et de suivre la même procédure à la main : le `SKILL.md` se lit comme une bonne checklist de durcissement. C'est aussi un bon complément à une [gestion rigoureuse des secrets](/article/gestion-secrets-symfony-sops-vault) : un secret bien rangé ne sert à rien si un workflow le laisse fuiter.
+
+Dans tous les cas, la décision SHA ou version doit être prise en équipe avant de lancer le skill, pas découverte dans la pull request.
