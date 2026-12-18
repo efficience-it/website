@@ -110,6 +110,7 @@ $this->httpClient->request('POST', 'http://clickhouse:8123/', [
     'body' => implode("\n", $lines),
 ]);
 ```
+Le format JSONEachRow de ClickHouse correspond à du JSON Lines : un objet JSON par ligne. Pour le comparer au CSV, à Parquet et à Protobuf, voyez notre [comparatif des formats de données en PHP](/article/parquet-csv-json-protobuf-format-donnees-php).
 
 Il existe aussi un client PHP communautaire, `smi2/phpClickHouse`, sous licence MIT et maintenu à la date de notre vérification. Gardez des insertions de plusieurs milliers de lignes, avec un délai maximal d'attente pour ne pas retarder indéfiniment l'arrivée des données. Prévoyez la reprise : si l'insertion échoue, le message doit pouvoir être rejoué, et ClickHouse doit tolérer un éventuel doublon, par exemple avec un identifiant d'événement et une déduplication.
 
