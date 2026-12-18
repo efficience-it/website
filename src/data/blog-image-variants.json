@@ -227,6 +227,10 @@
     400,
     800
   ],
+  "cover-data-formats-php": [
+    400,
+    800
+  ],
   "cover-dbtoolsbundle-anonymize": [
     400,
     800
@@ -352,6 +356,10 @@
     800
   ],
   "cover-fondation-php": [
+    400,
+    800
+  ],
+  "cover-formats-donnees-php": [
     400,
     800
   ],
