@@ -1,10 +1,10 @@
 ---
 title: "Profiling PHP : Blackfire, Tideways, Datadog, Sentry ou extensions open source ?"
 date: "2026-12-02"
-updatedAt: "2026-12-03"
+updatedAt: "2026-12-21"
 author: "Romain Brillant"
 category: "PHP"
-excerpt: "Comparatif des outils de profiling et d'APM pour PHP et Symfony, avec le surcoût mesuré de Xdebug, SPX, XHProf et Excimer et les tarifs vérifiés de Blackfire, Tideways, Datadog et Sentry."
+excerpt: "Lire un profil PHP, repérer un N+1 et choisir son outil : surcoût mesuré de Xdebug, SPX et Excimer, tarifs de Blackfire, Tideways, Datadog et Sentry."
 image: "/images/blog/cover-profiling-php.webp"
 proficiencyLevel: "Expert"
 faq:
@@ -12,6 +12,8 @@ faq:
     answer: "Un profileur par échantillonnage comme Excimer, avec une période d'au moins 10 ms. Dans nos mesures, il ajoute environ 6 % au temps de réponse, contre +60 à +300 % pour les profileurs qui instrumentent chaque appel de fonction."
   - question: "Xdebug ralentit-il PHP quand il est installé mais désactivé ?"
     answer: "Très peu : avec xdebug.mode=off, nous avons mesuré environ 2 % de surcoût, dans la marge d'erreur. En mode profil, la même page devient en revanche trois fois plus lente."
+  - question: "Que signifient temps inclusif et temps exclusif ?"
+    answer: "Le temps inclusif d'une fonction compte son propre code et celui de tous ses appels. Le temps exclusif ne compte que son propre code. Une fonction à fort temps inclusif mais à faible temps exclusif délègue le coût à ses appels : il faut chercher plus bas dans l'arbre."
   - question: "Faut-il choisir entre Sentry et Blackfire ?"
     answer: "Non, ils se complètent. Sentry suit les erreurs et donne une vue d'ensemble des performances en production, Blackfire profile en détail une requête précise et vérifie les performances en CI."
 ---
@@ -33,6 +35,18 @@ Les offres actuelles brouillent ces frontières : Tideways et Blackfire combinen
 Un profileur **instrumente** quand il enregistre l'entrée et la sortie de chaque appel de fonction. Le résultat est exact, mais chaque appel coûte un peu de temps, et une page Symfony en fait des dizaines de milliers.
 
 Un profileur **échantillonne** quand il regarde la pile d'appels à intervalle régulier, par exemple toutes les 10 ms. Les fonctions très courtes peuvent passer inaperçues, mais le surcoût devient faible et prévisible. C'est la seule approche raisonnable pour profiler en continu en production.
+
+## Lire un profil : l'exemple d'une page lente
+
+Quel que soit l'outil, trois repères reviennent :
+
+- **Le graphe d'appels**, ou flamegraph, montre qui appelle qui, avec une largeur proportionnelle au temps.
+- **Le temps inclusif** d'une fonction englobe tous ses appels.
+- **Le temps exclusif** ne compte que son propre code : il désigne les vrais points chauds.
+
+Cherchez d'abord ce qui est appelé très souvent, puis ce qui est lent à chaque appel : 2 ms répétées 400 fois pèsent plus que 100 ms une seule fois.
+
+Prenons une liste de commandes qui cumule deux défauts fréquents. Un **problème de requêtes N+1** se voit au nombre de requêtes SQL, proportionnel au nombre de lignes : il se corrige par une jointure ou un [chargement groupé des relations Doctrine](/article/doctrine-orm-3-0-une-nouvelle-version-majeure-pour-les-bases-de-donnees). Une **sérialisation coûteuse** se voit au temps passé dans le normaliseur du Serializer : on réduit les champs exposés, ou on [passe à JsonStreamer](/article/migrer-du-serializer-vers-json-streamer-le-guide-honnete).
 
 ## Ce que coûtent réellement les extensions open source
 
@@ -116,6 +130,16 @@ Le format « collapsed » se transforme directement en flamegraph. Excimer fonct
 ### Blackfire
 
 Blackfire est né dans l'écosystème Symfony et reste le plus orienté développeur : profils comparables entre deux versions, recommandations, et surtout des assertions de performance exécutées en CI. D'après sa [page de tarifs](https://www.blackfire.io/pricing/), le plan Development coûte 33,25 € par mois, facturé uniquement à l'année, pour un utilisateur sans monitoring. Le plan Production coûte 158,25 € par mois à l'année (189,90 € au mois) avec 3 utilisateurs, 1 million de traces de monitoring et 5 Go de profilage continu. Il n'y a pas d'essai gratuit. Notre [guide de migration dans un projet Symfony](/article/guide-de-migration-dans-un-projet-symfony) montre comment ce type d'outil sécurise une montée de version.
+
+Pour la CI, fixez un budget sur le nombre de requêtes SQL plutôt que sur le temps, qui varie selon la machine. Un fichier `.blackfire.yaml` suffit à bloquer un N+1 qui revient :
+
+```yaml
+tests:
+  "Liste des commandes":
+    path: "/orders"
+    assertions:
+      - "metrics.sql.queries.count < 20"
+```
 
 ### Tideways
 
