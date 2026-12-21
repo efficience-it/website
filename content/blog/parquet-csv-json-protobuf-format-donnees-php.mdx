@@ -1,0 +1,93 @@
+---
+title: "Parquet, CSV, JSON ou Protobuf : quel format de données choisir en PHP"
+date: "2026-12-18"
+updatedAt: "2026-12-18"
+author: "Romain Brillant"
+category: "PHP"
+excerpt: "Un million de commandes écrites et relues dans cinq formats avec PHP 8.5 : taille des fichiers, temps d'écriture et de lecture, mémoire. Les résultats et le bon format selon l'usage, de l'export client à l'analytique."
+image: "/images/blog/cover-formats-donnees-php.webp"
+proficiencyLevel: "Intermediate"
+faq:
+  - question: "Quel est le format de données le plus rapide en PHP ?"
+    answer: "Dans nos mesures sur un million de lignes, JSON Lines est le plus rapide à relire en entier (environ 1 seconde, 2 Mo de mémoire), parce que json_decode est écrit en C. Protobuf avec son extension C est juste derrière. Quand on ne lit qu'une colonne, Parquet compressé en gzip fait jeu égal avec JSON Lines."
+  - question: "Parquet vaut-il le coup dans une application PHP ?"
+    answer: "Oui pour les gros volumes destinés à l'analytique : c'est le fichier le plus petit (15 Mo contre 54 Mo en CSV dans notre test) et la lecture d'une seule colonne est cinq fois plus rapide qu'une lecture complète. En revanche, l'écriture est lente en PHP pur. Pour un petit export ou une API, ce n'est pas le bon outil."
+  - question: "Faut-il installer l'extension Protobuf pour PHP ?"
+    answer: "Oui, dès que Protobuf sert en production. Dans notre test, l'extension C rend l'écriture 4 fois plus rapide et la lecture 8 fois plus rapide que la bibliothèque en PHP pur, sans changer une ligne de code. Elle s'installe avec pecl install protobuf."
+---
+
+Exporter des commandes pour un client, alimenter un entrepôt de données, échanger des messages entre deux services : à chaque fois, il faut choisir un format. Le réflexe est souvent de prendre du CSV ou du JSON parce qu'on les connaît. Mais [Apache Parquet](https://parquet.apache.org/docs/) et [Protocol Buffers](https://protobuf.dev/overview/) ont été conçus pour des besoins précis, et ils se comportent très différemment. Pour comparer sur du concret, nous avons écrit puis relu un million de commandes dans cinq formats avec PHP 8.5, en mesurant la taille, le temps et la mémoire.
+
+## Quatre formats, quatre philosophies
+
+**CSV** est un format texte, ligne par ligne, sans types : tout est une chaîne de caractères, et c'est au lecteur de savoir que la quatrième colonne est un montant. Son atout est universel : n'importe quel tableur l'ouvre.
+
+**JSON** est aussi un format texte, mais structuré : il porte les noms des champs et distingue nombres, chaînes et booléens. Il se décline en deux variantes. Le JSON classique contient un seul grand tableau, qu'il faut charger en entier pour le lire. **JSON Lines** écrit un objet JSON par ligne, ce qui permet de lire le fichier au fil de l'eau.
+
+**Protobuf** est un format binaire créé par Google. On décrit les messages dans un fichier `.proto`, puis un compilateur, `protoc`, génère les classes PHP correspondantes. Le fichier ne contient pas les noms des champs, seulement leurs numéros : il est compact, mais illisible sans le schéma. C'est le format utilisé par gRPC pour les échanges entre services.
+
+**Parquet** est un format binaire **en colonnes**. Au lieu de stocker les lignes les unes après les autres, il range toutes les valeurs d'une même colonne ensemble, par blocs. Deux conséquences : les valeurs voisines se ressemblent et se compressent très bien, et on peut lire une seule colonne sans toucher aux autres. C'est le format de référence de l'analytique, lu nativement par des moteurs comme DuckDB, Spark ou [ClickHouse](/article/clickhouse-postgresql-analytique-symfony).
+
+## Le protocole de test
+
+Nous avons généré un million de commandes avec cinq champs : un identifiant entier, une date au format ISO, un nom de client, un montant décimal et un statut parmi cinq valeurs. Les données sont pseudo-aléatoires mais reproductibles : la même graine produit toujours les mêmes commandes.
+
+Pour chaque format, un script mesure trois opérations, chacune dans un processus PHP séparé pour isoler la mémoire :
+
+- **l'écriture** du million de lignes, génération des données comprise (ce coût est le même pour tous les formats) ;
+- **la lecture complète**, en relisant chaque commande ;
+- **la lecture d'une colonne**, en ne faisant que la somme des montants.
+
+Chaque lecture calcule la somme des montants, et cette somme est identique dans tous les formats : c'est la preuve que chacun relit exactement les mêmes données. Les bibliothèques utilisées sont `fputcsv` et `fgetcsv` pour le CSV, `json_encode` et `json_decode` pour le JSON, [flow-php/parquet](https://flow-php.com/documentation/components/libs/parquet/) pour Parquet, et `google/protobuf` pour Protobuf, d'abord en PHP pur puis avec l'extension C.
+
+Les mesures ont été faites une fois, sur un poste de développement sous WSL avec PHP 8.5.4. Les valeurs absolues dépendent de la machine, mais les écarts entre formats sont assez nets pour être significatifs.
+
+## Les résultats sur un million de lignes
+
+| Format | Taille | Taille gzip | Écriture | Lecture complète | Une colonne | Mémoire max |
+|---|---|---|---|---|---|---|
+| CSV | 53,9 Mo | 16,1 Mo | 4,3 s | 5,2 s | 4,6 s | 2 Mo |
+| JSON (un tableau) | 106,4 Mo | 18,4 Mo | 2,4 s | 1,4 s | 1,8 s | 848 Mo |
+| JSON Lines | 106,4 Mo | 18,4 Mo | 3,1 s | 1,0 s | 1,0 s | 2 Mo |
+| Protobuf (PHP pur) | 56,2 Mo | 17,7 Mo | 25,1 s | 10,6 s | 10,6 s | 4 Mo |
+| Protobuf (extension C) | 56,2 Mo | 17,7 Mo | 6,2 s | 1,3 s | 1,3 s | 2 Mo |
+| Parquet (Snappy) | 23,3 Mo | 15,5 Mo | 21,3 s | 9,5 s | 1,7 s | 120 Mo |
+| Parquet (gzip) | 15,0 Mo | 13,1 Mo | 18,6 s | 5,5 s | 1,0 s | 82 Mo |
+
+### Parquet : le plus compact, le roi de la colonne
+
+Avec la compression gzip, le fichier Parquet pèse 15 Mo : 3,6 fois moins que le CSV et 7 fois moins que le JSON. Lire une seule colonne prend 1 seconde, contre 5,5 secondes pour tout relire. Sur un vrai tableau de bord, qui calcule un chiffre d'affaires sur deux colonnes parmi trente, l'écart serait encore plus grand.
+
+En revanche, l'écriture est lente : près de 20 secondes, soit quatre fois plus que le CSV. La bibliothèque est écrite en PHP pur, et elle doit regrouper, encoder et compresser chaque colonne. Un détail surprenant : la compression Snappy, réputée plus rapide que gzip, est ici plus lente. Sans l'extension PHP `snappy`, la bibliothèque compresse et décompresse en PHP pur, alors que gzip passe par l'extension `zlib`, écrite en C.
+
+### JSON Lines : rapide et sobre
+
+JSON Lines relit le million de commandes en 1 seconde avec 2 Mo de mémoire. Son secret : `json_decode` est implémenté en C, et le fichier se lit ligne par ligne, sans jamais tout charger. C'est le meilleur compromis pour un traitement par lots en PHP.
+
+Le JSON classique, en un seul tableau, est presque aussi rapide, mais il consomme **848 Mo** de mémoire pour un million de lignes, parce qu'il faut charger tout le fichier puis tout le tableau décodé. Au-delà d'une centaine de milliers de lignes, c'est un risque de dépassement de `memory_limit`. Pour produire un gros JSON depuis Symfony sans tout garder en mémoire, le [composant JsonStreamer](https://symfony.com/doc/current/serializer/streaming_json.html) est une bonne piste, comme nous l'expliquons dans notre [guide de migration du Serializer vers JsonStreamer](/article/migrer-du-serializer-vers-json-streamer-le-guide-honnete).
+
+### CSV : universel mais lent à relire
+
+Le CSV est compact en mémoire, mais `fgetcsv` est lent : plus de 5 secondes pour relire le fichier, cinq fois plus que JSON Lines. Sa compression est en revanche excellente : une fois compressé en gzip, il ne pèse plus que 16 Mo, presque autant que le Parquet. Pour un simple archivage, un `.csv.gz` reste donc une option raisonnable.
+
+### Protobuf : tout dépend de l'extension
+
+Avec la bibliothèque en PHP pur, Protobuf est le format le plus lent de notre test : 25 secondes d'écriture et plus de 10 secondes de lecture. Avec l'extension C, installée par `pecl install protobuf`, le même code écrit en 6 secondes et relit en 1,3 seconde, soit 4 à 8 fois plus vite. L'extension remplace la bibliothèque sans changer une ligne : il n'y a aucune raison de s'en passer en production.
+
+Protobuf ne gagne rien sur la lecture d'une colonne : comme le CSV et le JSON, c'est un format orienté ligne, qui doit décoder chaque message en entier. Son intérêt est ailleurs : un schéma strict, partagé entre plusieurs langages, et des messages compacts pour les échanges réseau.
+
+## Quel format pour quel usage
+
+**Un export pour un client ou un service métier** : CSV. Il s'ouvre dans Excel sans rien installer, et c'est ce que les gens attendent. Pensez simplement à fixer le séparateur et l'encodage.
+
+**Une API publique** : JSON. Il est lisible, auto-descriptif et compris par tous les clients. Pour les réponses volumineuses, paginez ou passez en streaming. Les règles habituelles d'une [API REST bien conçue](/article/api-rest-les-bonnes-pratiques) s'appliquent.
+
+**Un traitement par lots ou des journaux** : JSON Lines. Il s'écrit et se lit ligne par ligne, se reprend après une interruption, et reste rapide en PHP.
+
+**Des échanges entre services internes** : Protobuf, avec son extension C. Le schéma `.proto` sert de contrat entre équipes, et les messages sont plus compacts que du JSON. C'est aussi la base de gRPC.
+
+**De l'analytique et de l'archivage de gros volumes** : Parquet. Le fichier est petit, typé, et lisible directement par les outils d'analyse. L'écriture lente en PHP compte peu quand l'export tourne la nuit en tâche de fond.
+
+## À retenir
+
+Il n'y a pas de meilleur format dans l'absolu. En PHP, la vraie différence vient souvent de la présence d'une extension C : `json_decode`, `zlib` et l'extension Protobuf changent complètement les résultats. Avant de choisir, mesurez sur vos propres données : notre script se résume à une boucle d'écriture et une boucle de lecture par format. Et si une opération reste lente, un [profilage](/article/profilage-php-symfony-blackfire-xdebug-spx-tideways) dira si le temps part dans le format lui-même ou dans votre code autour.
