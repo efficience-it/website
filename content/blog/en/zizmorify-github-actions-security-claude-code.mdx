@@ -18,7 +18,7 @@ faq:
     answer: "Yes. zizmor is a standalone command-line tool that installs with pipx, uv or cargo. zizmorify only automates the fixes. You can run zizmor yourself and apply the fixes by hand, which is what we did before testing the skill."
 ---
 
-A GitHub Actions workflow runs third-party code with access to the repository's secrets. A single `uses:` line is enough to trust an action written by someone else, on every push. Checking these workflows is what [zizmor](https://docs.zizmor.sh/audits/) is for: a static analyzer dedicated to GitHub Actions. And fixing its findings without spending a day on it is why Jordi Boggiano, also known as Seldaek, the creator of Composer, published [zizmorify](https://github.com/Seldaek/zizmorify): a Claude Code skill that plugs zizmor into a repository and fixes everything it finds. We applied it to the repository of this website, which has eight workflows. Here is what it does, what it changed, and the debate it raises.
+A GitHub Actions workflow runs third-party code with access to the repository's secrets. A single `uses:` line is enough to trust an action written by someone else, on every push. Checking these workflows is what [zizmor](https://docs.zizmor.sh/audits/) is for: a static analyzer dedicated to GitHub Actions. And fixing its findings without spending a day on it is why Jordi Boggiano, also known as Seldaek, the creator of Composer, published [zizmorify](https://github.com/Seldaek/zizmorify): a Claude Code skill that plugs zizmor into a repository and fixes everything it finds. We applied it to the repository of this website, which has seven workflows. Here is what it does, what it changed, and the debate it raises.
 
 ## Why workflows are a target
 
@@ -70,11 +70,11 @@ deploy:
   needs: build
   runs-on: ubuntu-latest
   permissions:
-    pages: write # publie le site sur GitHub Pages
-    id-token: write # jeton OIDC exigé par deploy-pages
+    pages: write # publishes the site to GitHub Pages
+    id-token: write # OIDC token required by deploy-pages
 ```
 
-The most interesting case is the test workflow. It pushes a coverage badge to the `gh-pages` branch, so it needs the token after the checkout. Instead of ignoring the finding, the skill explicitly writes `persist-credentials: true # le job pousse le badge sur gh-pages`. The finding disappears, and the choice is documented for the next reader.
+The most interesting case is the test workflow. It pushes a coverage badge to the `gh-pages` branch, so it needs the token after the checkout. Instead of ignoring the finding, the skill explicitly writes `persist-credentials: true # the job pushes the badge to gh-pages`. The finding disappears, and the choice is documented for the next reader.
 
 Before testing the skill, we had done the same work by hand. The two results are similar, but the skill goes further on three points: it pins to the exact version rather than the major version, it comments every sensitive permission, and it adds the zizmor workflow that prevents regressions. That last point matters most: without a CI check, the first action a colleague adds brings a finding back.
 
