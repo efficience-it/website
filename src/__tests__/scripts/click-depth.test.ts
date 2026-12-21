@@ -8,7 +8,6 @@ const SITE_URL = "https://www.itefficience.com";
 describe("click-depth", () => {
   let outDir: string;
   let log: jest.SpyInstance;
-  let warn: jest.SpyInstance;
   let error: jest.SpyInstance;
 
   function writePage(page: string, links: string[] = []): void {
@@ -33,7 +32,6 @@ describe("click-depth", () => {
   beforeEach(() => {
     outDir = fs.mkdtempSync(path.join(os.tmpdir(), "click-depth-"));
     log = jest.spyOn(console, "log").mockImplementation(() => {});
-    warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     error = jest.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -69,24 +67,17 @@ describe("click-depth", () => {
     expect(Object.fromEntries(computeDepths(outDir))).toEqual({ "/": 0, "/a": 1, "/b": 1, "/c": 2 });
   });
 
-  it("accepts pages within the target", () => {
+  it("accepts pages within the limit", () => {
     writeChain(3);
     expect(run(outDir)).toBe(true);
     expect(log).toHaveBeenCalledWith("4 pages vérifiées, profondeur maximale : 3 clics.");
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("warns between the target and the limit", () => {
-    writeChain(5);
-    expect(run(outDir)).toBe(true);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("/p5 : 5 clics"));
     expect(error).not.toHaveBeenCalled();
   });
 
   it("fails beyond the limit", () => {
-    writeChain(6);
+    writeChain(4);
     expect(run(outDir)).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("/p6 : 6 clics"));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("/p4 : 4 clics"));
   });
 
   it("fails when a sitemap page is unreachable", () => {
