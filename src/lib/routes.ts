@@ -116,7 +116,7 @@ export const STATIC_SILOS: RouteSilo[] = [
     title: "Ressources et pages légales",
     routes: [
       { path: "/contact", label: "Contact", lastModified: "2026-11-23", changeFrequency: "yearly", priority: 0.7 },
-      { path: "/plan-du-site", label: "Plan du site", lastModified: "2026-11-23", changeFrequency: "monthly", priority: 0.3 },
+      { path: "/plan-du-site", label: "Plan du site", lastModified: "2026-12-21", changeFrequency: "monthly", priority: 0.3 },
       { path: "/mentions-legales", label: "Mentions légales", lastModified: "2026-11-09", changeFrequency: "yearly", priority: 0.3 },
       { path: "/politique-de-confidentialite", label: "Politique de confidentialité", lastModified: "2026-11-09", changeFrequency: "yearly", priority: 0.3 },
     ],

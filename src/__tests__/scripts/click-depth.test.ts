@@ -49,6 +49,7 @@ describe("click-depth", () => {
     ["/blog?page=2#haut", "/blog"],
     ["#haut", null],
     ["//cdn.example.com/a", null],
+    [`${SITE_URL}.example.com/a`, null],
     ["https://symfony.com/doc", null],
     ["mailto:contact@example.com", null],
   ])("normalizes %s", (url, expected) => {

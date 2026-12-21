@@ -6,9 +6,10 @@ const TARGET_DEPTH = 3;
 const MAX_DEPTH = 5;
 
 export function normalize(url: string): string | null {
-  const local = url.startsWith(SITE_URL) ? url.slice(SITE_URL.length) || "/" : url;
-  if (!local.startsWith("/") || local.startsWith("//")) return null;
-  return local.replace(/[#?].*$/, "").replace(/\/+$/, "") || "/";
+  if (url.startsWith("#")) return null;
+  const { origin, pathname } = new URL(url, SITE_URL);
+  if (origin !== SITE_URL) return null;
+  return pathname.replace(/\/+$/, "") || "/";
 }
 
 export function extractLinks(html: string): string[] {
