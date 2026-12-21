@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SITE_URL = "https://www.itefficience.com";
-const MAX_DEPTH = 3;
+const CLICK = 1;
+const SCROLL = 1;
+const MAX_ACTIONS = 5;
 
 export function normalize(url: string): string | null {
   if (url.startsWith("#")) return null;
@@ -11,9 +13,18 @@ export function normalize(url: string): string | null {
   return pathname.replace(/\/+$/, "") || "/";
 }
 
-export function extractLinks(html: string): string[] {
-  const links = [...html.matchAll(/<a\s[^>]*?\bhref="([^"]*)"/g)].map((match) => normalize(match[1]));
-  return [...new Set(links.filter((link) => link !== null))];
+function findLinks(html: string): string[] {
+  return [...html.matchAll(/<a\s[^>]*?\bhref="([^"]*)"/g)]
+    .map((match) => normalize(match[1]))
+    .filter((link) => link !== null);
+}
+
+export function extractLinks(html: string): Map<string, number> {
+  const [stickyHeader = ""] = html.match(/<header\s[^>]*\bsticky\b[^>]*>[\s\S]*?<\/header>/) ?? [];
+  return new Map([
+    ...findLinks(html).map((link) => [link, SCROLL + CLICK] as const),
+    ...findLinks(stickyHeader).map((link) => [link, CLICK] as const),
+  ]);
 }
 
 function readPage(outDir: string, page: string): string | null {
@@ -21,20 +32,21 @@ function readPage(outDir: string, page: string): string | null {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
 }
 
-export function computeDepths(outDir: string): Map<string, number> {
-  const depths = new Map<string, number>();
-  let level = ["/"];
-  for (let depth = 0; level.length > 0; depth++) {
-    const next = new Set<string>();
-    for (const page of level) {
+export function computeActions(outDir: string): Map<string, number> {
+  const actions = new Map<string, number>();
+  const queue = [new Set(["/"])];
+  for (let cost = 0; cost < queue.length; cost++) {
+    for (const page of queue[cost] ?? []) {
+      if (actions.has(page)) continue;
       const html = readPage(outDir, page);
       if (html === null) continue;
-      depths.set(page, depth);
-      for (const link of extractLinks(html)) next.add(link);
+      actions.set(page, cost);
+      for (const [link, price] of extractLinks(html)) {
+        (queue[cost + price] ??= new Set()).add(link);
+      }
     }
-    level = [...next].filter((page) => !depths.has(page));
   }
-  return depths;
+  return actions;
 }
 
 function readSitemap(outDir: string): string[] {
@@ -45,25 +57,25 @@ function readSitemap(outDir: string): string[] {
 }
 
 export function run(outDir = path.join(process.cwd(), "out")): boolean {
-  const depths = computeDepths(outDir);
+  const actions = computeActions(outDir);
   const sitemap = readSitemap(outDir);
-  if (!depths.has("/") || sitemap.length === 0) {
-    console.error("Page d'accueil ou sitemap vide : profondeur non vérifiable.");
+  if (!actions.has("/") || sitemap.length === 0) {
+    console.error("Page d'accueil ou sitemap vide : accès non vérifiable.");
     return false;
   }
 
-  const pages = [...new Set([...sitemap, ...depths.keys()])].sort();
-  const tooDeep = pages.filter((page) => (depths.get(page) ?? Infinity) > MAX_DEPTH);
+  const pages = [...new Set([...sitemap, ...actions.keys()])].sort();
+  const tooFar = pages.filter((page) => (actions.get(page) ?? Infinity) > MAX_ACTIONS);
   const describe = (page: string) => {
-    const depth = depths.get(page);
-    return `  - ${page} : ${depth === undefined ? "inaccessible" : `${depth} clics`}`;
+    const count = actions.get(page);
+    return `  - ${page} : ${count === undefined ? "inaccessible" : `${count} actions`}`;
   };
 
-  console.log(`${pages.length} pages vérifiées, profondeur maximale : ${Math.max(...depths.values())} clics.`);
-  if (tooDeep.length > 0) {
+  console.log(`${pages.length} pages vérifiées, maximum : ${Math.max(...actions.values())} actions.`);
+  if (tooFar.length > 0) {
     console.error(
-      `::error::${tooDeep.length} pages inaccessibles ou à plus de ${MAX_DEPTH} clics de l'accueil\n${tooDeep.map(describe).join("\n")}`,
+      `::error::${tooFar.length} pages inaccessibles ou à plus de ${MAX_ACTIONS} actions de l'accueil\n${tooFar.map(describe).join("\n")}`,
     );
   }
-  return tooDeep.length === 0;
+  return tooFar.length === 0;
 }

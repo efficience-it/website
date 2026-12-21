@@ -51,6 +51,18 @@ export function getEnglishBlogParams(posts: BlogPost[]): { segments: string[] }[
   });
 }
 
+export function getEnglishBlogPages(posts: BlogPost[]): { path: string; label: string }[] {
+  const scopes = [undefined, ...getEnglishCategories(posts)];
+  return scopes.flatMap((category) => {
+    const total = category ? posts.filter((post) => post.category === category).length : posts.length;
+    const slug = category && englishCategorySlug(category);
+    return Array.from({ length: pageCountOf(total) }, (_, i) => ({
+      path: englishBlogPath(i + 1, slug),
+      label: `${category ?? "All articles"}${i > 0 ? `, page ${i + 1}` : ""}`,
+    }));
+  });
+}
+
 export function resolveEnglishBlog(segments: string[], posts: BlogPost[]): EnglishBlogView | undefined {
   const category = getEnglishCategories(posts).find((name) => englishCategorySlug(name) === segments[0]);
   const rest = category ? segments.slice(1) : segments;

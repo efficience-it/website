@@ -2,7 +2,7 @@ import Link from "next/link";
 import Breadcrumb from "@/components/ui/Breadcrumb";
 import Container from "@/components/ui/Container";
 import { getAllPosts } from "@/lib/blog";
-import { englishBlogPath, englishCategorySlug, getEnglishCategories } from "@/lib/blog-en";
+import { getEnglishBlogPages } from "@/lib/blog-en";
 import { pageMetadata } from "@/lib/metadata";
 import { breadcrumbJsonLd } from "@/lib/structured-data";
 import {
@@ -24,7 +24,8 @@ export default function PlanDuSitePage() {
   const posts = getAllPosts();
   const categories = getCategoryRoutes(posts);
   const articles = getBlogRoutes(posts);
-  const englishCategories = getEnglishCategories(getAllPosts("en"));
+  const englishPosts = getAllPosts("en");
+  const englishBlogPages = getEnglishBlogPages(englishPosts);
 
   return (
     <>
@@ -86,14 +87,14 @@ export default function PlanDuSitePage() {
                 Blog en anglais
               </h2>
               <ul className="mt-4 grid gap-2 sm:grid-cols-2" lang="en">
-                {englishCategories.map((name) => (
-                  <li key={name}>
+                {englishBlogPages.map((route) => (
+                  <li key={route.path}>
                     <Link
-                      href={englishBlogPath(1, englishCategorySlug(name))}
+                      href={route.path}
                       hrefLang="en"
                       className="text-primary hover:underline"
                     >
-                      {name}
+                      {route.label}
                     </Link>
                   </li>
                 ))}
@@ -112,6 +113,25 @@ export default function PlanDuSitePage() {
                       className="text-primary hover:underline"
                     >
                       {route.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="font-display text-2xl font-bold text-dark">
+                Articles en anglais
+              </h2>
+              <ul className="mt-4 space-y-2" lang="en">
+                {englishPosts.map((post) => (
+                  <li key={post.slug}>
+                    <Link
+                      href={`/en/article/${post.slug}`}
+                      hrefLang="en"
+                      className="text-primary hover:underline"
+                    >
+                      {post.title}
                     </Link>
                   </li>
                 ))}
