@@ -1,10 +1,10 @@
 ---
 title: "PHP 8.6 : nouveautés, dépréciations et changements à anticiper"
 date: "2026-11-19"
-updatedAt: "2026-11-19"
+updatedAt: "2026-12-21"
 author: "Louis-Arnaud Catoire"
 category: "PHP"
-excerpt: "PHP 8.6 sort le 19 novembre 2026 : application partielle de fonctions, classe Duration, clamp(), erreurs de flux structurées. Nouveautés, dépréciations et ruptures de compatibilité."
+excerpt: "PHP 8.6 est sorti le 19 novembre 2026 : application partielle de fonctions, classe Duration, clamp(), erreurs de flux structurées. Nouveautés, dépréciations et ruptures de compatibilité."
 image: "/images/blog/cover-php-86.webp"
 proficiencyLevel: "Expert"
 faq:
@@ -16,9 +16,9 @@ faq:
     answer: "Non. Chaque version 8.x accumule des dépréciations qui peuvent devenir des erreurs ou des suppressions dans une version majeure. Monter de version par étapes, en traitant les avertissements à chaque palier, rend le passage à PHP 9 bien moins coûteux."
 ---
 
-PHP 8.6 sort aujourd'hui, le 19 novembre 2026. Cette version n'est pas une révolution, mais elle ajoute plusieurs briques attendues depuis longtemps : l'application partielle de fonctions, une vraie classe de durée, une API de polling pour les boucles d'événements et des erreurs de flux enfin exploitables. Elle s'inscrit dans la continuité des changements que nous décrivions dans notre article sur [PHP 9.0 et ses changements à venir](/article/php-9-0-devoile-ce-que-vous-devez-savoir-avant-la-sortie).
+PHP 8.6 est sorti le 19 novembre 2026. Cette version n'est pas une révolution, mais elle ajoute plusieurs briques attendues depuis longtemps : l'application partielle de fonctions, une vraie classe de durée, une API de polling pour les boucles d'événements et des erreurs de flux enfin exploitables. Elle s'inscrit dans la continuité des changements que nous décrivions dans notre article sur [PHP 9.0 et ses changements à venir](/article/php-9-0-devoile-ce-que-vous-devez-savoir-avant-la-sortie).
 
-Cet article s'appuie sur la [page de présentation officielle de PHP 8.6](https://www.php.net/releases/8.6/en.php). Les exemples de code en sont tirés ou adaptés, et nous n'avons pas encore pu les exécuter nous-mêmes sur une version finale : vérifiez-les avant de les copier dans un projet. Le [guide de migration officiel](https://www.php.net/manual/en/migration86.php) reste la référence pour la liste exhaustive.
+Cet article s'appuie sur la [page de présentation officielle de PHP 8.6](https://www.php.net/releases/8.6/en.php). Les exemples de code en sont tirés ou adaptés : testez-les avant de les copier dans un projet. Le [guide de migration officiel](https://www.php.net/manual/en/migration86.php) reste la référence pour la liste exhaustive.
 
 ## Application partielle de fonctions
 

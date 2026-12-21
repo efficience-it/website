@@ -1,14 +1,14 @@
 ---
 title: "Symfony and PHP End of Life: The Action Plan"
 date: "2026-05-13"
-updatedAt: "2026-11-09"
+updatedAt: "2026-12-21"
 author: "Louis-Arnaud Catoire"
 category: "Symfony"
 excerpt: "Symfony and PHP end-of-life calendar for 2026, real consequences (CVEs, NIS2, GDPR) and three exit strategies depending on how critical your application is."
 image: "/images/blog/cover-symfony-php-eol.webp"
 proficiencyLevel: "Intermediate"
 translationOf: "symfony-php-fin-de-support-eol-plan-action"
-translatedFromUpdatedAt: "2026-11-09"
+translatedFromUpdatedAt: "2026-12-21"
 faq:
   - question: "What actually happens when a Symfony or PHP version reaches end of support?"
     answer: "No more official patches are released, including for critical vulnerabilities. CVEs discovered after the EOL date stay open on the affected version. In practice, a zero-day vulnerability published the day after EOL will never be patched by the core team. Cloud hosts and some Linux distributors gradually remove the version from their base images, which blocks redeployments. Security scanning tools (Composer audit, enterprise SCA) flag the version as an active risk, which shows up in compliance reports."
@@ -44,15 +44,15 @@ Three operational effects appear from the EOL date. First effect: CVEs discovere
 
 None of these three effects is immediate on the EOL date. It is a slow degradation that gives a false sense of security for six to eighteen months. Then an incident triggers awareness: a high-profile CVE, an insurance audit, a client questionnaire. At that point, the remediation time is measured in months, and the exposure in the meantime is total.
 
-## End-of-Support Calendar, Updated November 9, 2026
+## End-of-Support Calendar, Updated December 21, 2026
 
 The table below summarizes the key dates. It is updated as of the displayed date and relies on the official Symfony and PHP calendars. A second useful source for cross-checking is [endoflife.date](https://endoflife.date/symfony), which aggregates the EOLs of the open source ecosystem.
 
-| Version | Status as of November 9, 2026 | End of active support | End of security support |
+| Version | Status as of December 21, 2026 | End of active support | End of security support |
 | --- | --- | --- | --- |
 | Symfony 4.4 LTS | EOL | Nov 2022 | Nov 2023 |
 | Symfony 5.4 LTS | Security only | Nov 2024 | Feb 2029 |
-| Symfony 6.4 LTS | Active support | Nov 2026 | Nov 2027 |
+| Symfony 6.4 LTS | Security only | Nov 2026 | Nov 2027 |
 | Symfony 7.0 | EOL | Jul 2024 | Jul 2024 |
 | Symfony 7.1 | EOL | Jan 2025 | Jan 2025 |
 | Symfony 7.2 | EOL | Jul 2025 | Jul 2025 |
@@ -60,6 +60,7 @@ The table below summarizes the key dates. It is updated as of the displayed date
 | Symfony 7.4 LTS | Active support | Nov 2028 | Nov 2029 |
 | Symfony 8.0 | EOL | Jul 2026 | Jul 2026 |
 | Symfony 8.1 | Active support | Jan 2027 | Jan 2027 |
+| Symfony 8.2 | Active support | Jul 2027 | Jul 2027 |
 | PHP 7.4 | EOL | Nov 2021 | Nov 2022 |
 | PHP 8.0 | EOL | Nov 2022 | Nov 2023 |
 | PHP 8.1 | EOL | Nov 2023 | Dec 2025 |
@@ -67,10 +68,11 @@ The table below summarizes the key dates. It is updated as of the displayed date
 | PHP 8.3 | Security only | Dec 2025 | Dec 2027 |
 | PHP 8.4 | Active support | Dec 2026 | Dec 2028 |
 | PHP 8.5 | Active support | Dec 2027 | Dec 2029 |
+| PHP 8.6 | Active support | Dec 2028 | Dec 2030 |
 
 Standard versions of the 7.x and 8.x cycles have no public security support phase: at the end of active support, the version is immediately EOL. Symfony 5.4 LTS now only receives security fixes, published until February 2029 thanks to [Ibexa's sponsorship](https://symfony.com/blog/symfony-5-4-lts-will-receive-security-fixes-until-february-2029-thanks-to-ibexa).
 
-In practice, any application still running on Symfony 4.4, 7.0, 7.1, 7.2, 7.3 or 8.0 is actively exposed: no CVE published since the EOL is patched. The same goes for PHP 7.4, 8.0 or 8.1. Symfony 5.4 LTS avoids immediate exposure but only receives security fixes: it is a reprieve, not a target. Symfony 7.4 LTS is the reasonable target for the coming years. Symfony 6.4 LTS stops receiving bug fixes in November 2026 and remains covered for security until November 2027. Symfony 8.2 is expected in November 2026. On PHP, 8.5 has the longest support, 8.4 stays in active support until the end of 2026, 8.3 is acceptable until the end of 2027 in its security phase, and 8.2 until the end of 2026.
+In practice, any application still running on Symfony 4.4, 7.0, 7.1, 7.2, 7.3 or 8.0 is actively exposed: no CVE published since the EOL is patched. The same goes for PHP 7.4, 8.0 or 8.1. Symfony 5.4 LTS avoids immediate exposure but only receives security fixes: it is a reprieve, not a target. Symfony 7.4 LTS is the reasonable target for the coming years. Symfony 6.4 LTS stopped receiving bug fixes at the end of November 2026 and remains covered for security until November 2027. Symfony 8.2, released at the end of November 2026, is the latest stable version. On PHP, 8.6 has the longest support, 8.4 stays in active support until the end of 2026, 8.3 is acceptable until the end of 2027 in its security phase, and 8.2 reaches end of support on December 31, 2026.
 
 ## Real Consequences of a Version at End of Support
 

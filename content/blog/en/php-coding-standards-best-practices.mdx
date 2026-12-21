@@ -5,9 +5,9 @@ author: "Florian Chenot"
 category: "Code quality"
 excerpt: "Quality code rests on six key criteria: organization, speed, readability, concision, no repetition and consistency. See how PSR, tooling and CI enforce them."
 image: "/images/blog/cover-coding-standards.webp"
-updatedAt: "2026-10-12"
+updatedAt: "2026-12-21"
 translationOf: "coding-conventions"
-translatedFromUpdatedAt: "2026-01-13"
+translatedFromUpdatedAt: "2026-12-21"
 ---
 
 Coding conventions are often seen as a beginner topic. In reality, their impact is measured at scale: the bigger a project grows, the more the absence of consistent conventions becomes a systemic brake. What starts as an aesthetic preference gradually becomes a lever for architecture, velocity and technical governance.
@@ -113,7 +113,7 @@ Design patterns play a similar role at this scale. Singleton, Factory, Observer,
 
 ## Toward living conventions
 
-Conventions are not a frozen document written once and forgotten. They evolve with the project, the language and the ecosystem. PSR-12 will be replaced by PER-CS (PHP Evolving Recommendation - Coding Style). PHPStan regularly adds new rules. Frameworks adopt new patterns.
+Conventions are not a frozen document written once and forgotten. They evolve with the project, the language and the ecosystem. PSR-12 has been extended and replaced by PER-CS (PHP Evolving Recommendation - Coding Style). PHPStan regularly adds new rules. Frameworks adopt new patterns.
 
 The challenge for an architect is to keep conventions alive: regularly revised, automatically enforced and understood by everyone. A [PHP assessment](/audit-code-php) (in French) can serve as a starting point to formalize these conventions and measure the gap between the existing code and the target standards. Tools like [Rector can apply conventions automatically to existing code](/en/article/rector-php-code-refactoring), including during version migrations. A quarterly ritual of reviewing conventions, combined with solid tooling, ensures that standards stay relevant without becoming a straitjacket.
 
