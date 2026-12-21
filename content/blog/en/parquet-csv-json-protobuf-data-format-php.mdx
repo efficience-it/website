@@ -11,7 +11,7 @@ translationOf: "parquet-csv-json-protobuf-format-donnees-php"
 translatedFromUpdatedAt: "2026-12-18"
 faq:
   - question: "Which data format is the fastest in PHP?"
-    answer: "In our measurements on one million rows, JSON Lines is the fastest to read in full (about 1 second, 2 MB of memory), because json_decode is written in C. Protobuf with its C extension comes right after. Parquet is the fastest as soon as you only read one column."
+    answer: "In our measurements on one million rows, JSON Lines is the fastest to read in full (about 1 second, 2 MB of memory), because json_decode is written in C. Protobuf with its C extension comes right after. When you only read one column, gzip-compressed Parquet is on a par with JSON Lines."
   - question: "Is Parquet worth it in a PHP application?"
     answer: "Yes for large volumes meant for analytics: it produces the smallest file (15 MB against 54 MB for CSV in our test) and reading a single column is five times faster than a full read. On the other hand, writing is slow in pure PHP. For a small export or an API, it is not the right tool."
   - question: "Should I install the Protobuf extension for PHP?"
@@ -60,13 +60,13 @@ The measurements were taken once, on a development machine under WSL with PHP 8.
 
 With gzip compression, the Parquet file weighs 15 MB: 3.6 times less than CSV and 7 times less than JSON. Reading a single column takes 1 second, against 5.5 seconds to read everything. On a real dashboard computing revenue from two columns out of thirty, the gap would be even wider.
 
-Writing, however, is slow: almost 20 seconds, four times more than CSV. The library is written in pure PHP, and it has to group, encode and compress every column. A surprising detail: Snappy compression, known to be faster than gzip, is slower here. Without the PHP `snappy` extension, the library decompresses in pure PHP, while gzip goes through the `zlib` extension, written in C.
+Writing, however, is slow: almost 20 seconds, four times more than CSV. The library is written in pure PHP, and it has to group, encode and compress every column. A surprising detail: Snappy compression, known to be faster than gzip, is slower here. Without the PHP `snappy` extension, the library compresses and decompresses in pure PHP, while gzip goes through the `zlib` extension, written in C.
 
 ### JSON Lines: fast and frugal
 
 JSON Lines reads the million orders back in 1 second with 2 MB of memory. Its secret: `json_decode` is implemented in C, and the file is read line by line, never loading everything. It is the best trade-off for batch processing in PHP.
 
-Classic JSON, as a single array, is almost as fast, but it uses **848 MB** of memory for one million rows, because the whole file and then the whole decoded array must be loaded. Beyond a few tens of thousands of rows, it risks exceeding `memory_limit`. To produce a large JSON payload from Symfony without keeping everything in memory, the JsonStreamer component is a good option, as we explain in our [guide to migrating from the Serializer to JsonStreamer](/en/article/serializer-to-jsonstreamer-migration).
+Classic JSON, as a single array, is almost as fast, but it uses **848 MB** of memory for one million rows, because the whole file and then the whole decoded array must be loaded. Beyond around a hundred thousand rows, it risks exceeding `memory_limit`. To produce a large JSON payload from Symfony without keeping everything in memory, the [JsonStreamer component](https://symfony.com/doc/current/serializer/streaming_json.html) is a good option, as we explain in our [guide to migrating from the Serializer to JsonStreamer](/en/article/serializer-to-jsonstreamer-migration).
 
 ### CSV: universal but slow to read
 
