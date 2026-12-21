@@ -17,7 +17,8 @@
     "audit:anchor-diversity": "npx -y tsx@4 scripts/audit-anchor-diversity.ts --all",
     "check:route-dates": "npx -y tsx@4 scripts/check-route-dates.ts",
     "check:unused-images": "npx -y tsx@4 .github/workflows/scripts/check-unused-images.ts",
-    "check:translations": "npx -y tsx@4 .github/workflows/scripts/check-translations.ts"
+    "check:translations": "npx -y tsx@4 .github/workflows/scripts/check-translations.ts",
+    "check:click-depth": "npx -y tsx@4 .github/workflows/scripts/check-click-depth.ts"
   },
   "dependencies": {
     "@tailwindcss/typography": "^0.5.20",

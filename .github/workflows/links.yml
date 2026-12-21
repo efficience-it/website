@@ -41,6 +41,8 @@ jobs:
           key: nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('**/*.ts', '**/*.tsx') }}
           restore-keys: nextjs-${{ hashFiles('package-lock.json') }}-
       - run: npm run build
+      - name: Profondeur des pages
+        run: npm run check:click-depth
       - run: npx -y serve out -l 3000 &
       - run: sleep 3
       - name: Internal links
