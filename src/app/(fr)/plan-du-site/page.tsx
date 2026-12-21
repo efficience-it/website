@@ -2,6 +2,7 @@ import Link from "next/link";
 import Breadcrumb from "@/components/ui/Breadcrumb";
 import Container from "@/components/ui/Container";
 import { getAllPosts } from "@/lib/blog";
+import { englishBlogPath, englishCategorySlug, getEnglishCategories } from "@/lib/blog-en";
 import { pageMetadata } from "@/lib/metadata";
 import { breadcrumbJsonLd } from "@/lib/structured-data";
 import {
@@ -23,6 +24,7 @@ export default function PlanDuSitePage() {
   const posts = getAllPosts();
   const categories = getCategoryRoutes(posts);
   const articles = getBlogRoutes(posts);
+  const englishCategories = getEnglishCategories(getAllPosts("en"));
 
   return (
     <>
@@ -73,6 +75,25 @@ export default function PlanDuSitePage() {
                       className="text-primary hover:underline"
                     >
                       {route.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="font-display text-2xl font-bold text-dark">
+                Blog en anglais
+              </h2>
+              <ul className="mt-4 grid gap-2 sm:grid-cols-2" lang="en">
+                {englishCategories.map((name) => (
+                  <li key={name}>
+                    <Link
+                      href={englishBlogPath(1, englishCategorySlug(name))}
+                      hrefLang="en"
+                      className="text-primary hover:underline"
+                    >
+                      {name}
                     </Link>
                   </li>
                 ))}
