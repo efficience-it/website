@@ -121,6 +121,11 @@ export const mainNav: NavItem[] = [
         href: "/ta-carriere",
         description: "Rejoignez l'équipe Efficience IT",
       },
+      {
+        label: "Plan du site",
+        href: "/plan-du-site",
+        description: "Toutes les pages et tous les articles",
+      },
     ],
     highlight: {
       label: "Pourquoi nous choisir",

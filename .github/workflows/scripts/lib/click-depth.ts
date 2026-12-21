@@ -4,7 +4,7 @@ import path from "node:path";
 const SITE_URL = "https://www.itefficience.com";
 const CLICK = 1;
 const SCROLL = 1;
-const MAX_ACTIONS = 5;
+const MAX_ACTIONS = 3;
 
 export function normalize(url: string): string | null {
   if (url.startsWith("#")) return null;

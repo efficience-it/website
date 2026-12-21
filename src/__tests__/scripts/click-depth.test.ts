@@ -76,16 +76,16 @@ describe("click-depth", () => {
   });
 
   it("accepts pages within the limit", () => {
-    writeChain(2);
+    writeChain(1);
     expect(run(outDir)).toBe(true);
-    expect(log).toHaveBeenCalledWith("3 pages vérifiées, maximum : 4 actions.");
+    expect(log).toHaveBeenCalledWith("2 pages vérifiées, maximum : 2 actions.");
     expect(error).not.toHaveBeenCalled();
   });
 
   it("fails beyond the limit", () => {
-    writeChain(3);
+    writeChain(2);
     expect(run(outDir)).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("/p3 : 6 actions"));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("/p2 : 4 actions"));
   });
 
   it("fails when a sitemap page is unreachable", () => {
