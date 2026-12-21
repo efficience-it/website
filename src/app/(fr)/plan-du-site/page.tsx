@@ -127,7 +127,7 @@ export default function PlanDuSitePage() {
                 {englishPosts.map((post) => (
                   <li key={post.slug}>
                     <Link
-                      href={`/en/article/${post.slug}`}
+                      href={`/en/article/${encodeURIComponent(post.slug)}`}
                       hrefLang="en"
                       className="text-primary hover:underline"
                     >
