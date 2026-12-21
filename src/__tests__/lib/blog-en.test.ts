@@ -1,6 +1,7 @@
 import {
   englishBlogPath,
   englishCategorySlug,
+  getEnglishBlogPages,
   getEnglishBlogParams,
   getEnglishCategories,
   resolveEnglishBlog,
@@ -74,6 +75,18 @@ describe("getEnglishBlogParams", () => {
       { segments: ["php"] },
       { segments: ["symfony"] },
       { segments: ["symfony", "page", "2"] },
+    ]);
+  });
+});
+
+describe("getEnglishBlogPages", () => {
+  it("lists every page of the blog and of its categories", () => {
+    const posts = [...makePosts(BLOG_PAGE_SIZE + 1, "Symfony"), ...makePosts(1, "PHP")];
+    expect(getEnglishBlogPages(posts)).toEqual([
+      { path: "/en/blog", label: "All articles" },
+      { path: "/en/blog/page/2", label: "All articles, page 2" },
+      { path: "/en/blog/symfony", label: "Symfony" },
+      { path: "/en/blog/symfony/page/2", label: "Symfony, page 2" },
     ]);
   });
 });

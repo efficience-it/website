@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { computeDepths, extractLinks, normalize, run } from "../../../.github/workflows/scripts/lib/click-depth";
+import { computeActions, extractLinks, normalize, run } from "../../../.github/workflows/scripts/lib/click-depth";
 
 const SITE_URL = "https://www.itefficience.com";
 
@@ -10,10 +10,11 @@ describe("click-depth", () => {
   let log: jest.SpyInstance;
   let error: jest.SpyInstance;
 
-  function writePage(page: string, links: string[] = []): void {
+  function writePage(page: string, links: string[] = [], headerLinks: string[] = []): void {
     const file = path.join(outDir, `${page}.html`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, links.map((link) => `<a class="x" href="${link}">lien</a>`).join(""));
+    const render = (hrefs: string[]) => hrefs.map((href) => `<a class="x" href="${href}">lien</a>`).join("");
+    fs.writeFileSync(file, `<header class="sticky">${render(headerLinks)}</header>${render(links)}`);
   }
 
   function writeSitemap(pages: string[]): void {
@@ -54,30 +55,37 @@ describe("click-depth", () => {
     expect(normalize(url)).toBe(expected);
   });
 
-  it("extracts unique internal links from anchors only", () => {
-    const html = '<link href="/style.css"><a href="/a">A</a><a class="b" href="/a#b">A</a><a href="https://php.net">P</a>';
-    expect(extractLinks(html)).toEqual(["/a"]);
+  it("counts one action in the sticky header and two elsewhere", () => {
+    const html =
+      '<header class="sticky top-0"><a href="/a">A</a></header><header class="x"><a href="/b">B</a></header>' +
+      '<link href="/style.css"><a href="/a#b">A</a><a href="https://php.net">P</a>';
+    expect(Object.fromEntries(extractLinks(html))).toEqual({ "/a": 1, "/b": 2 });
   });
 
-  it("keeps the shortest path and ignores links without a page", () => {
-    writePage("index", ["/a", "/b", "/feed.xml"]);
-    writePage("a", ["/b", "/c"]);
+  it("counts a scroll for every link without a sticky header", () => {
+    expect(Object.fromEntries(extractLinks('<a href="/a">A</a>'))).toEqual({ "/a": 2 });
+  });
+
+  it("keeps the cheapest path and ignores links without a page", () => {
+    writePage("index", ["/b", "/c", "/feed.xml"], ["/a"]);
+    writePage("a", ["/d"], ["/b"]);
     writePage("b");
-    writePage("c");
-    expect(Object.fromEntries(computeDepths(outDir))).toEqual({ "/": 0, "/a": 1, "/b": 1, "/c": 2 });
+    writePage("c", ["/d"]);
+    writePage("d");
+    expect(Object.fromEntries(computeActions(outDir))).toEqual({ "/": 0, "/a": 1, "/b": 2, "/c": 2, "/d": 3 });
   });
 
   it("accepts pages within the limit", () => {
-    writeChain(3);
+    writeChain(1);
     expect(run(outDir)).toBe(true);
-    expect(log).toHaveBeenCalledWith("4 pages vérifiées, profondeur maximale : 3 clics.");
+    expect(log).toHaveBeenCalledWith("2 pages vérifiées, maximum : 2 actions.");
     expect(error).not.toHaveBeenCalled();
   });
 
   it("fails beyond the limit", () => {
-    writeChain(4);
+    writeChain(2);
     expect(run(outDir)).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("/p4 : 4 clics"));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("/p2 : 4 actions"));
   });
 
   it("fails when a sitemap page is unreachable", () => {
