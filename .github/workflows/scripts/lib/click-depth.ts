@@ -2,8 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SITE_URL = "https://www.itefficience.com";
-const TARGET_DEPTH = 3;
-const MAX_DEPTH = 5;
+const MAX_DEPTH = 3;
 
 export function normalize(url: string): string | null {
   if (url.startsWith("#")) return null;
@@ -55,21 +54,12 @@ export function run(outDir = path.join(process.cwd(), "out")): boolean {
 
   const pages = [...new Set([...sitemap, ...depths.keys()])].sort();
   const tooDeep = pages.filter((page) => (depths.get(page) ?? Infinity) > MAX_DEPTH);
-  const toImprove = pages.filter((page) => {
-    const depth = depths.get(page) ?? Infinity;
-    return depth > TARGET_DEPTH && depth <= MAX_DEPTH;
-  });
   const describe = (page: string) => {
     const depth = depths.get(page);
     return `  - ${page} : ${depth === undefined ? "inaccessible" : `${depth} clics`}`;
   };
 
   console.log(`${pages.length} pages vérifiées, profondeur maximale : ${Math.max(...depths.values())} clics.`);
-  if (toImprove.length > 0) {
-    console.warn(
-      `::warning::${toImprove.length} pages à plus de ${TARGET_DEPTH} clics de l'accueil\n${toImprove.map(describe).join("\n")}`,
-    );
-  }
   if (tooDeep.length > 0) {
     console.error(
       `::error::${tooDeep.length} pages inaccessibles ou à plus de ${MAX_DEPTH} clics de l'accueil\n${tooDeep.map(describe).join("\n")}`,
