@@ -90,4 +90,4 @@ Protobuf ne gagne rien sur la lecture d'une colonne : comme le CSV et le JSON, c
 
 ## À retenir
 
-Il n'y a pas de meilleur format dans l'absolu. En PHP, la vraie différence vient souvent de la présence d'une extension C : `json_decode`, `zlib` et l'extension Protobuf changent complètement les résultats. Avant de choisir, mesurez sur vos propres données : notre script se résume à une boucle d'écriture et une boucle de lecture par format. Et si une opération reste lente, un [profilage](/article/profilage-php-symfony-blackfire-xdebug-spx-tideways) dira si le temps part dans le format lui-même ou dans votre code autour.
+Il n'y a pas de meilleur format dans l'absolu. En PHP, la vraie différence vient souvent de la présence d'une extension C : `json_decode`, `zlib` et l'extension Protobuf changent complètement les résultats. Avant de choisir, mesurez sur vos propres données : notre script se résume à une boucle d'écriture et une boucle de lecture par format. Et si une opération reste lente, un [profilage](/article/profiling-php-symfony-blackfire-tideways-datadog-sentry) dira si le temps part dans le format lui-même ou dans votre code autour.
